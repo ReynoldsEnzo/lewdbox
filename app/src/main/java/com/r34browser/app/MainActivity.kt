@@ -70,6 +70,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.r34browser.app.data.model.LayoutMode
+import com.r34browser.app.data.security.PinHasher
 import com.r34browser.app.ui.MainViewModel
 import com.r34browser.app.ui.screens.DoujinReaderScreen
 import com.r34browser.app.ui.screens.DoujinScreen
@@ -107,8 +108,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var activeRouteName: String = Routes.EXPLORE
 
     private var sensorManager: SensorManager? = null
+    private var isSensorRegistered = false
     private var lastShakeTimestampMs: Long = 0L
     private var shakeCount: Int = 0
+    private var backgroundedAtMs: Long = 0L
+
+    private fun updateAccelerometerRegistration(shouldListen: Boolean) {
+        if (shouldListen && !isSensorRegistered) {
+            val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (accel != null) {
+                sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+                isSensorRegistered = true
+            }
+        } else if (!shouldListen && isSensorRegistered) {
+            sensorManager?.unregisterListener(this)
+            isSensorRegistered = false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +145,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
 
+                LaunchedEffect(settings.panicShakeEnabled) {
+                    updateAccelerometerRegistration(settings.panicShakeEnabled)
+                }
+
                 LaunchedEffect(settings.hasAnyLock, settings.biometricLock) {
                     if (!settings.hasAnyLock) {
                         isUnlocked = true
@@ -145,12 +165,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         hasBiometric = settings.biometricLock,
                         onSubmitPin = { entered ->
                             when {
-                                entered == settings.customPin -> {
+                                PinHasher.verifyPin(entered, settings.customPin) -> {
                                     viewModel.setDecoySafeMode(false)
                                     isUnlocked = true
                                     true
                                 }
-                                settings.decoyPin.isNotBlank() && entered == settings.decoyPin -> {
+                                settings.decoyPin.isNotBlank() && PinHasher.verifyPin(entered, settings.decoyPin) -> {
                                     viewModel.setDecoySafeMode(true)
                                     isUnlocked = true
                                     true
@@ -172,15 +192,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (accel != null) {
-            sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+        val s = viewModel.settings.value
+        updateAccelerometerRegistration(s.panicShakeEnabled)
+        // Re-lock vault when returning after >15s in background
+        if (s.hasAnyLock && backgroundedAtMs > 0L && (System.currentTimeMillis() - backgroundedAtMs) > 15_000L) {
+            isUnlocked = false
+            hasPromptedBiometric = false
         }
+        backgroundedAtMs = 0L
     }
 
     override fun onPause() {
         super.onPause()
-        sensorManager?.unregisterListener(this)
+        updateAccelerometerRegistration(false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (viewModel.settings.value.hasAnyLock && isUnlocked) {
+            backgroundedAtMs = System.currentTimeMillis()
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -231,8 +262,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            viewModel.setDecoySafeMode(false)
-            isUnlocked = true
+            // Fail-closed if a PIN is configured; only bypass when biometric is the sole lock and hardware is unavailable
+            if (viewModel.settings.value.customPin.isBlank()) {
+                viewModel.setDecoySafeMode(false)
+                isUnlocked = true
+            }
             return
         }
 
@@ -265,6 +299,15 @@ private fun VaultLockGate(
 ) {
     var pinInput by remember { mutableStateOf("") }
     var wrongPin by remember { mutableStateOf(false) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var lockoutSecondsLeft by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(lockoutSecondsLeft) {
+        if (lockoutSecondsLeft > 0) {
+            kotlinx.coroutines.delay(1000L)
+            lockoutSecondsLeft -= 1
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -296,6 +339,7 @@ private fun VaultLockGate(
                             wrongPin = false
                         }
                     },
+                    enabled = lockoutSecondsLeft == 0,
                     label = { Text("PIN Code") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -304,16 +348,31 @@ private fun VaultLockGate(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(0.75f)
                 )
-                if (wrongPin) {
+                if (lockoutSecondsLeft > 0) {
+                    Text(
+                        "Too many failed attempts. Wait ${lockoutSecondsLeft}s.",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                } else if (wrongPin) {
                     Text("Incorrect PIN", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
                 Button(
                     onClick = {
+                        if (lockoutSecondsLeft > 0) return@Button
                         if (!onSubmitPin(pinInput)) {
                             wrongPin = true
                             pinInput = ""
+                            failedAttempts++
+                            if (failedAttempts >= 5) {
+                                lockoutSecondsLeft = 30
+                                failedAttempts = 0
+                            }
+                        } else {
+                            failedAttempts = 0
                         }
                     },
+                    enabled = lockoutSecondsLeft == 0 && pinInput.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(0.75f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -460,12 +519,14 @@ private fun R34BrowserRoot(
                         icon = { Icon(Icons.Default.Explore, contentDescription = "Explore") },
                         label = { Text("Explore", fontSize = 11.sp) }
                     )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.DOUJINS,
-                        onClick = { navigateToTopTab(Routes.DOUJINS) },
-                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
-                        label = { Text("Manga", fontSize = 11.sp) }
-                    )
+                    if (!isDecoySafeMode) {
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.DOUJINS,
+                            onClick = { navigateToTopTab(Routes.DOUJINS) },
+                            icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
+                            label = { Text("Manga", fontSize = 11.sp) }
+                        )
+                    }
                     NavigationBarItem(
                         selected = currentRoute == Routes.LIBRARY,
                         onClick = { navigateToTopTab(Routes.LIBRARY) },
@@ -507,12 +568,14 @@ private fun R34BrowserRoot(
                         icon = { Icon(Icons.Default.Explore, contentDescription = "Explore") },
                         label = { Text("Explore", fontSize = 11.sp) }
                     )
-                    NavigationRailItem(
-                        selected = currentRoute == Routes.DOUJINS,
-                        onClick = { navigateToTopTab(Routes.DOUJINS) },
-                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
-                        label = { Text("Manga", fontSize = 11.sp) }
-                    )
+                    if (!isDecoySafeMode) {
+                        NavigationRailItem(
+                            selected = currentRoute == Routes.DOUJINS,
+                            onClick = { navigateToTopTab(Routes.DOUJINS) },
+                            icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
+                            label = { Text("Manga", fontSize = 11.sp) }
+                        )
+                    }
                     NavigationRailItem(
                         selected = currentRoute == Routes.LIBRARY,
                         onClick = { navigateToTopTab(Routes.LIBRARY) },
@@ -801,7 +864,8 @@ private fun R34BrowserRoot(
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
-                    storageBreakdown = storageBreakdown,
+                    storageBreakdown = if (isDecoySafeMode) com.r34browser.app.data.model.StorageBreakdown(cacheBytes = storageBreakdown.cacheBytes) else storageBreakdown,
+                    isDecoySafeMode = isDecoySafeMode,
                     isImportingFavorites = isImportingFavorites,
                     onSaveApiCredentials = { uid, key -> viewModel.saveApiCredentials(uid, key) },
                     onSaveGelbooruCredentials = { uid, key -> viewModel.saveGelbooruCredentials(uid, key) },

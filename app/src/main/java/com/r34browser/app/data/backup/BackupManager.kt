@@ -1,10 +1,16 @@
 package com.r34browser.app.data.backup
 
-import com.r34browser.app.data.local.AppDao
+import androidx.room.withTransaction
+import com.r34browser.app.data.local.AppDatabase
 import com.r34browser.app.data.local.CollectionEntity
 import com.r34browser.app.data.local.CollectionPostCrossRef
+import com.r34browser.app.data.local.DoujinFavoriteEntity
+import com.r34browser.app.data.local.DoujinProgressEntity
 import com.r34browser.app.data.local.FavoritePostEntity
+import com.r34browser.app.data.local.FollowedCreatorEntity
 import com.r34browser.app.data.local.SavedSearchEntity
+import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.prefs.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -24,7 +30,8 @@ data class BackupFavorite(
     val score: Int = 0,
     val tags: String = "",
     val source: String = "",
-    val savedAt: Long = 0L
+    val savedAt: Long = 0L,
+    val booruSource: String = BooruSource.RULE34.name
 )
 
 @Serializable
@@ -40,19 +47,56 @@ data class BackupSavedSearch(
 )
 
 @Serializable
+data class BackupDoujinFavorite(
+    val uniqueKey: String,
+    val id: String,
+    val source: String,
+    val title: String,
+    val coverUrl: String,
+    val pageCount: Int = 0,
+    val language: String = "",
+    val tags: String = "",
+    val token: String = "",
+    val savedAt: Long = 0L
+)
+
+@Serializable
+data class BackupDoujinProgress(
+    val uniqueKey: String,
+    val lastPage: Int,
+    val totalPages: Int,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class BackupFollowedCreator(
+    val uniqueKey: String,
+    val source: String,
+    val query: String,
+    val label: String,
+    val createdAt: Long = 0L
+)
+
+@Serializable
 data class AppBackupPayload(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val favorites: List<BackupFavorite> = emptyList(),
     val collections: List<BackupCollection> = emptyList(),
     val savedSearches: List<BackupSavedSearch> = emptyList(),
+    val doujinFavorites: List<BackupDoujinFavorite> = emptyList(),
+    val doujinProgress: List<BackupDoujinProgress> = emptyList(),
+    val followedCreators: List<BackupFollowedCreator> = emptyList(),
+    val savedSubreddits: List<String> = emptyList(),
+    val searchPresets: List<SearchPreset> = emptyList(),
     val blacklist: List<String> = emptyList()
 )
 
 class BackupManager(
-    private val dao: AppDao,
+    private val database: AppDatabase,
     private val settingsRepository: SettingsRepository
 ) {
+    private val dao = database.appDao()
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
@@ -63,6 +107,9 @@ class BackupManager(
         val favs = dao.observeFavorites().first()
         val cols = dao.observeCollections().first()
         val saved = dao.observeSavedSearches().first()
+        val doujinFavs = dao.observeDoujinFavorites().first()
+        val doujinProg = dao.observeDoujinProgress().first()
+        val followed = dao.observeFollowedCreators().first()
         val settings = settingsRepository.settingsFlow.first()
 
         val backupCols = cols.map { col ->
@@ -84,11 +131,45 @@ class BackupManager(
                     score = it.score,
                     tags = it.tags,
                     source = it.source,
-                    savedAt = it.savedAt
+                    savedAt = it.savedAt,
+                    booruSource = it.booruSource
                 )
             },
             collections = backupCols,
             savedSearches = saved.map { BackupSavedSearch(it.label, it.query) },
+            doujinFavorites = doujinFavs.map {
+                BackupDoujinFavorite(
+                    uniqueKey = it.uniqueKey,
+                    id = it.id,
+                    source = it.source,
+                    title = it.title,
+                    coverUrl = it.coverUrl,
+                    pageCount = it.pageCount,
+                    language = it.language,
+                    tags = it.tags,
+                    token = it.token,
+                    savedAt = it.savedAt
+                )
+            },
+            doujinProgress = doujinProg.map {
+                BackupDoujinProgress(
+                    uniqueKey = it.uniqueKey,
+                    lastPage = it.lastPage,
+                    totalPages = it.totalPages,
+                    updatedAt = it.updatedAt
+                )
+            },
+            followedCreators = followed.map {
+                BackupFollowedCreator(
+                    uniqueKey = it.uniqueKey,
+                    source = it.source,
+                    query = it.query,
+                    label = it.label,
+                    createdAt = it.createdAt
+                )
+            },
+            savedSubreddits = settings.savedSubreddits,
+            searchPresets = settings.searchPresets,
             blacklist = settings.blacklist
         )
         return json.encodeToString(payload)
@@ -97,42 +178,86 @@ class BackupManager(
     suspend fun importFromJson(rawJson: String): Result<String> = runCatching {
         val payload = json.decodeFromString(AppBackupPayload.serializer(), rawJson)
 
-        payload.favorites.forEach { fav ->
-            dao.upsertFavorite(
-                FavoritePostEntity(
-                    id = fav.id,
-                    previewUrl = fav.previewUrl,
-                    sampleUrl = fav.sampleUrl,
-                    fileUrl = fav.fileUrl,
-                    width = fav.width,
-                    height = fav.height,
-                    owner = fav.owner,
-                    rating = fav.rating,
-                    score = fav.score,
-                    tags = fav.tags,
-                    source = fav.source,
-                    savedAt = if (fav.savedAt > 0L) fav.savedAt else System.currentTimeMillis()
+        // Atomic Room transaction so partial failures never corrupt local data
+        database.withTransaction {
+            payload.favorites.forEach { fav ->
+                dao.upsertFavorite(
+                    FavoritePostEntity(
+                        id = fav.id,
+                        previewUrl = fav.previewUrl,
+                        sampleUrl = fav.sampleUrl,
+                        fileUrl = fav.fileUrl,
+                        width = fav.width,
+                        height = fav.height,
+                        owner = fav.owner,
+                        rating = fav.rating,
+                        score = fav.score,
+                        tags = fav.tags,
+                        source = fav.source,
+                        savedAt = if (fav.savedAt > 0L) fav.savedAt else System.currentTimeMillis(),
+                        booruSource = BooruSource.fromName(fav.booruSource).name
+                    )
                 )
-            )
-        }
+            }
 
-        val existingCollections = dao.observeCollections().first()
-        val favIdSet = dao.observeFavoriteIds().first().toSet()
+            val existingCollections = dao.observeCollections().first()
+            val favIdSet = dao.observeFavoriteIds().first().toSet()
 
-        payload.collections.forEach { bCol ->
-            val existing = existingCollections.find { it.name.equals(bCol.name, ignoreCase = true) }
-            val colId = existing?.id ?: dao.insertCollection(CollectionEntity(name = bCol.name))
-            bCol.postIds.forEach { postId ->
-                if (favIdSet.contains(postId)) {
-                    dao.addPostToCollection(CollectionPostCrossRef(collectionId = colId, postId = postId))
+            payload.collections.forEach { bCol ->
+                val existing = existingCollections.find { it.name.equals(bCol.name, ignoreCase = true) }
+                val colId = existing?.id ?: dao.insertCollection(CollectionEntity(name = bCol.name))
+                bCol.postIds.forEach { postId ->
+                    if (favIdSet.contains(postId)) {
+                        dao.addPostToCollection(CollectionPostCrossRef(collectionId = colId, postId = postId))
+                    }
                 }
             }
-        }
 
-        val existingSearches = dao.observeSavedSearches().first().map { it.query.lowercase() }.toSet()
-        payload.savedSearches.forEach { s ->
-            if (!existingSearches.contains(s.query.lowercase())) {
-                dao.insertSavedSearch(SavedSearchEntity(label = s.label, query = s.query))
+            val existingSearches = dao.observeSavedSearches().first().map { it.query.lowercase() }.toSet()
+            payload.savedSearches.forEach { s ->
+                if (!existingSearches.contains(s.query.lowercase())) {
+                    dao.insertSavedSearch(SavedSearchEntity(label = s.label, query = s.query))
+                }
+            }
+
+            payload.doujinFavorites.forEach { df ->
+                dao.upsertDoujinFavorite(
+                    DoujinFavoriteEntity(
+                        uniqueKey = df.uniqueKey,
+                        id = df.id,
+                        source = df.source,
+                        title = df.title,
+                        coverUrl = df.coverUrl,
+                        pageCount = df.pageCount,
+                        language = df.language,
+                        tags = df.tags,
+                        token = df.token,
+                        savedAt = if (df.savedAt > 0L) df.savedAt else System.currentTimeMillis()
+                    )
+                )
+            }
+
+            payload.doujinProgress.forEach { dp ->
+                dao.upsertDoujinProgress(
+                    DoujinProgressEntity(
+                        uniqueKey = dp.uniqueKey,
+                        lastPage = dp.lastPage,
+                        totalPages = dp.totalPages,
+                        updatedAt = if (dp.updatedAt > 0L) dp.updatedAt else System.currentTimeMillis()
+                    )
+                )
+            }
+
+            payload.followedCreators.forEach { fc ->
+                dao.upsertFollowedCreator(
+                    FollowedCreatorEntity(
+                        uniqueKey = fc.uniqueKey,
+                        source = fc.source,
+                        query = fc.query,
+                        label = fc.label,
+                        createdAt = if (fc.createdAt > 0L) fc.createdAt else System.currentTimeMillis()
+                    )
+                )
             }
         }
 
@@ -140,7 +265,13 @@ class BackupManager(
             val currentBlacklist = settingsRepository.settingsFlow.first().blacklist
             settingsRepository.setBlacklist((currentBlacklist + payload.blacklist).distinct())
         }
+        payload.savedSubreddits.forEach { sub ->
+            settingsRepository.addSavedSubreddit(sub)
+        }
+        payload.searchPresets.forEach { preset ->
+            settingsRepository.addSearchPreset(preset)
+        }
 
-        "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.savedSearches.size} saved searches"
+        "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.doujinFavorites.size} manga favs, ${payload.followedCreators.size} followed"
     }
 }

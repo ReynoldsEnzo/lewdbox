@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -15,7 +16,8 @@ interface AppDao {
     @Query("SELECT id FROM favorite_posts")
     fun observeFavoriteIds(): Flow<List<Long>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // Use @Upsert (INSERT or UPDATE) instead of REPLACE so ON DELETE CASCADE on collection_posts is NEVER triggered!
+    @Upsert
     suspend fun upsertFavorite(post: FavoritePostEntity)
 
     @Query("DELETE FROM favorite_posts WHERE id = :postId")
@@ -64,7 +66,7 @@ interface AppDao {
     @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 25")
     fun observeSearchHistory(): Flow<List<SearchHistoryEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertSearchHistory(item: SearchHistoryEntity)
 
     @Query("DELETE FROM search_history WHERE query = :query")
@@ -77,7 +79,7 @@ interface AppDao {
     @Query("SELECT * FROM view_history ORDER BY viewedAt DESC LIMIT 150")
     fun observeViewHistory(): Flow<List<ViewHistoryEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertViewHistory(item: ViewHistoryEntity)
 
     @Query("DELETE FROM view_history")
@@ -90,7 +92,7 @@ interface AppDao {
     @Query("SELECT id FROM downloaded_media")
     fun observeDownloadedMediaIds(): Flow<List<Long>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertDownloadedMedia(item: DownloadedMediaEntity)
 
     @Query("DELETE FROM downloaded_media WHERE id = :id")
@@ -106,7 +108,7 @@ interface AppDao {
     @Query("SELECT uniqueKey FROM doujin_favorites")
     fun observeDoujinFavoriteKeys(): Flow<List<String>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertDoujinFavorite(item: DoujinFavoriteEntity)
 
     @Query("DELETE FROM doujin_favorites WHERE uniqueKey = :key")
@@ -119,7 +121,7 @@ interface AppDao {
     @Query("SELECT uniqueKey FROM downloaded_doujins")
     fun observeDownloadedDoujinKeys(): Flow<List<String>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertDownloadedDoujin(item: DownloadedDoujinEntity)
 
     @Query("DELETE FROM downloaded_doujins WHERE uniqueKey = :key")
@@ -132,14 +134,14 @@ interface AppDao {
     @Query("SELECT * FROM doujin_progress")
     fun observeDoujinProgress(): Flow<List<DoujinProgressEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertDoujinProgress(item: DoujinProgressEntity)
 
     // Followed Artists / Creators / Subreddits
     @Query("SELECT * FROM followed_creators ORDER BY createdAt DESC")
     fun observeFollowedCreators(): Flow<List<FollowedCreatorEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertFollowedCreator(item: FollowedCreatorEntity)
 
     @Query("DELETE FROM followed_creators WHERE uniqueKey = :key")

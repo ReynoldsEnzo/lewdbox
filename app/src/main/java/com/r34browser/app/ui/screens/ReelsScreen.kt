@@ -33,7 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
@@ -55,10 +54,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -272,9 +273,12 @@ private fun ReelVideoItem(
     var showHeartAnim by remember(post.id) { mutableStateOf(false) }
     var currentPosMs by remember(post.id) { mutableLongStateOf(0L) }
     var durationMs by remember(post.id) { mutableLongStateOf(0L) }
+    var isScrubbing by remember(post.id) { mutableStateOf(false) }
+    var scrubFraction by remember(post.id) { mutableFloatStateOf(0f) }
     var speedIdx by remember(post.id) { mutableIntStateOf(1) }
     var loopStartMs by remember(post.id) { mutableStateOf<Long?>(null) }
     var loopEndMs by remember(post.id) { mutableStateOf<Long?>(null) }
+    val currentIsActive by rememberUpdatedState(isActive)
 
     val exoPlayer = remember(post.id) {
         ExoPlayer.Builder(context)
@@ -291,7 +295,7 @@ private fun ReelVideoItem(
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) exoPlayer.pause()
-            else if (event == Lifecycle.Event.ON_RESUME && isActive) exoPlayer.play()
+            else if (event == Lifecycle.Event.ON_RESUME && currentIsActive) exoPlayer.play()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -551,12 +555,22 @@ private fun ReelVideoItem(
             }
             if (durationMs > 0L) {
                 Spacer(Modifier.height(6.dp))
+                val displayedFrac = if (isScrubbing) {
+                    scrubFraction
+                } else {
+                    (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                }
                 Slider(
-                    value = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                    value = displayedFrac,
                     onValueChange = { frac ->
-                        val t = (frac * durationMs).toLong()
-                        currentPosMs = t
-                        exoPlayer.seekTo(t)
+                        isScrubbing = true
+                        scrubFraction = frac.coerceIn(0f, 1f)
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = (scrubFraction * durationMs).toLong()
+                        currentPosMs = targetMs
+                        exoPlayer.seekTo(targetMs)
+                        isScrubbing = false
                     },
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,

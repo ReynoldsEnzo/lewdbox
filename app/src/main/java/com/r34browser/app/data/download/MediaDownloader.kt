@@ -18,12 +18,21 @@ import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class DownloadOutcome(
     val entity: DownloadedMediaEntity,
@@ -395,7 +404,7 @@ class MediaDownloader(
         doujinApiClient: DoujinApiClient,
         onProgress: (current: Int, total: Int) -> Unit
     ): Result<DownloadedDoujinEntity> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val summary = detail.summary
             val rootDir = getDoujinsRootDir()
             val nomedia = File(rootDir, ".nomedia")
@@ -404,47 +413,102 @@ class MediaDownloader(
             val folder = File(rootDir, summary.uniqueKey)
             if (!folder.exists()) folder.mkdirs()
 
-            var totalBytes = 0L
-            var coverFileUri = ""
             val totalPages = detail.pages.size.coerceAtLeast(1)
+            val completedCount = AtomicInteger(0)
+            val failedCount = AtomicInteger(0)
+            val totalBytes = AtomicLong(0L)
+            val coverUriRef = arrayOfNulls<String>(1)
+            val semaphore = Semaphore(permits = 3)
 
-            detail.pages.forEachIndexed { idx, rawRef ->
-                onProgress(idx, totalPages)
-                val resolvedUrl = doujinApiClient.resolvePageImageUrl(rawRef)
-                val ext = resolvedUrl.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
-                val pageFile = File(folder, "%04d.%s".format(idx + 1, ext))
-                if (!pageFile.exists() || pageFile.length() == 0L) {
-                    val req = Request.Builder().url(resolvedUrl).get().build()
-                    okHttpClient.newCall(req).execute().use { res ->
-                        if (res.isSuccessful) {
-                            res.body?.byteStream()?.use { input ->
-                                pageFile.outputStream().use { out ->
-                                    totalBytes += input.copyTo(out)
+            onProgress(0, totalPages)
+
+            coroutineScope {
+                detail.pages.mapIndexed { idx, rawRef ->
+                    async {
+                        semaphore.withPermit {
+                            var downloadedFile: File? = null
+                            var lastError: Throwable? = null
+                            for (attempt in 0 until 3) {
+                                try {
+                                    val resolvedUrl = doujinApiClient.resolvePageImageUrl(rawRef)
+                                    val ext = resolvedUrl.substringBefore('?').substringAfterLast('.', "jpg")
+                                        .lowercase().take(5).ifBlank { "jpg" }
+                                    val pageFile = File(folder, "%04d.%s".format(idx + 1, ext))
+                                    if (pageFile.exists() && pageFile.length() > 0L) {
+                                        totalBytes.addAndGet(pageFile.length())
+                                        downloadedFile = pageFile
+                                        break
+                                    }
+                                    val tmpFile = File(folder, "%04d.%s.part".format(idx + 1, ext))
+                                    val req = Request.Builder().url(resolvedUrl).get().build()
+                                    okHttpClient.newCall(req).execute().use { res ->
+                                        if (!res.isSuccessful) {
+                                            throw IOException("Page ${idx + 1} HTTP ${res.code}")
+                                        }
+                                        val bodyStream = res.body?.byteStream()
+                                            ?: throw IOException("Page ${idx + 1} empty body")
+                                        val written = bodyStream.use { input ->
+                                            tmpFile.outputStream().use { out -> input.copyTo(out) }
+                                        }
+                                        if (written <= 0L) {
+                                            tmpFile.delete()
+                                            throw IOException("Page ${idx + 1} empty file")
+                                        }
+                                        if (pageFile.exists()) pageFile.delete()
+                                        if (!tmpFile.renameTo(pageFile)) {
+                                            tmpFile.copyTo(pageFile, overwrite = true)
+                                            tmpFile.delete()
+                                        }
+                                        totalBytes.addAndGet(written)
+                                        downloadedFile = pageFile
+                                    }
+                                    break
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    lastError = e
+                                    if (attempt < 2) {
+                                        delay((attempt + 1) * 500L)
+                                    }
                                 }
                             }
+                            if (downloadedFile == null) {
+                                failedCount.incrementAndGet()
+                            } else if (idx == 0) {
+                                coverUriRef[0] = Uri.fromFile(downloadedFile).toString()
+                            }
+                            val done = completedCount.incrementAndGet()
+                            onProgress(done.coerceAtMost(totalPages), totalPages)
                         }
                     }
-                } else {
-                    totalBytes += pageFile.length()
-                }
-                if (idx == 0 && pageFile.exists()) {
-                    coverFileUri = Uri.fromFile(pageFile).toString()
-                }
+                }.awaitAll()
             }
+
+            val failures = failedCount.get()
+            if (failures > 0) {
+                throw IOException("Incomplete download: $failures of $totalPages page(s) failed — tap Download again to resume")
+            }
+
             onProgress(totalPages, totalPages)
 
-            DownloadedDoujinEntity(
-                uniqueKey = summary.uniqueKey,
-                id = summary.id,
-                source = summary.source.name,
-                title = summary.title,
-                coverPath = coverFileUri.ifBlank { summary.coverUrl },
-                folderPath = folder.absolutePath,
-                pageCount = detail.pages.size,
-                language = summary.language,
-                tags = (detail.artists + detail.parodies + detail.tags).distinct().joinToString(", "),
-                totalSizeBytes = totalBytes
+            Result.success(
+                DownloadedDoujinEntity(
+                    uniqueKey = summary.uniqueKey,
+                    id = summary.id,
+                    source = summary.source.name,
+                    title = summary.title,
+                    coverPath = coverUriRef[0]?.takeIf { it.isNotBlank() } ?: summary.coverUrl,
+                    folderPath = folder.absolutePath,
+                    pageCount = detail.pages.size,
+                    language = summary.language,
+                    tags = (detail.artists + detail.parodies + detail.tags).distinct().joinToString(", "),
+                    totalSizeBytes = totalBytes.get()
+                )
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -481,8 +545,14 @@ class MediaDownloader(
                 val uri = FileProvider.getUriForFile(context, authority, file)
                 uri to mime
             } else {
-                val url = post.fileUrl
-                val ext = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
+                // Reddit HLS (.m3u8) streams cannot be shared as a single media file; fall back to direct MP4 sampleUrl
+                val url = if (post.fileUrl.contains(".m3u8", ignoreCase = true) && post.sampleUrl.isNotBlank()) {
+                    post.sampleUrl
+                } else {
+                    post.fileUrl
+                }
+                val rawExt = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
+                val ext = if (rawExt == "m3u8" || rawExt.isBlank()) "mp4" else rawExt
                 val mime = mimeTypeFromExtension(ext)
                 val cacheFolder = File(context.cacheDir, "shared_media")
                 if (!cacheFolder.exists()) cacheFolder.mkdirs()

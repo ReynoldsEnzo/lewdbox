@@ -116,7 +116,8 @@ data class ViewHistoryEntity(
     val score: Int,
     val tags: String,
     val source: String,
-    val viewedAt: Long = System.currentTimeMillis()
+    val viewedAt: Long = System.currentTimeMillis(),
+    val booruSource: String = BooruSource.RULE34.name
 )
 
 fun ViewHistoryEntity.toPost(): Post = Post(
@@ -130,7 +131,8 @@ fun ViewHistoryEntity.toPost(): Post = Post(
     rating = rating,
     score = score,
     tags = tags.trim().split(Regex("\\s+")).filter { it.isNotBlank() },
-    source = source
+    source = source,
+    booruSource = BooruSource.fromName(booruSource)
 )
 
 fun Post.toViewHistoryEntity(): ViewHistoryEntity = ViewHistoryEntity(
@@ -144,7 +146,8 @@ fun Post.toViewHistoryEntity(): ViewHistoryEntity = ViewHistoryEntity(
     rating = rating,
     score = score,
     tags = rawTags,
-    source = source
+    source = source,
+    booruSource = booruSource.name
 )
 
 /**

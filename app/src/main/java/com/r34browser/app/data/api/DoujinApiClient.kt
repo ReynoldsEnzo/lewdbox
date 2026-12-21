@@ -42,7 +42,8 @@ class DoujinApiClient(
         isLenient = true
     }
 
-    private val ehPageImageCache = ConcurrentHashMap<String, String>()
+    private data class CachedEhImage(val url: String, val expiresAtMs: Long)
+    private val ehPageImageCache = ConcurrentHashMap<String, CachedEhImage>()
     private val preferWebViewHosts = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun resetWebViewSession() {
@@ -911,7 +912,7 @@ class DoujinApiClient(
     private suspend fun fetchEHentaiDetail(summary: DoujinSummary): DoujinDetail = withContext(Dispatchers.IO) {
         val pageLinks = mutableListOf<String>()
         val seen = mutableSetOf<String>()
-        val maxGalleryIndexPages = ((summary.pageCount.coerceAtLeast(1) - 1) / 40 + 1).coerceAtMost(8)
+        val maxGalleryIndexPages = ((summary.pageCount.coerceAtLeast(1) - 1) / 40 + 1).coerceAtMost(20)
 
         for (p in 0 until maxGalleryIndexPages) {
             val url = "https://e-hentai.org/g/${summary.id}/${summary.token}/?p=$p"
@@ -942,7 +943,11 @@ class DoujinApiClient(
     suspend fun resolvePageImageUrl(rawPageRef: String): String = withContext(Dispatchers.IO) {
         if (!rawPageRef.startsWith("ehpage:")) return@withContext rawPageRef
         val pageUrl = rawPageRef.removePrefix("ehpage:")
-        ehPageImageCache[pageUrl]?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        ehPageImageCache[pageUrl]?.let { cached ->
+            if (cached.expiresAtMs > now) return@withContext cached.url
+            ehPageImageCache.remove(pageUrl)
+        }
 
         val req = Request.Builder().url(pageUrl).get().build()
         okHttpClient.newCall(req).execute().use { res ->
@@ -952,7 +957,12 @@ class DoujinApiClient(
                 ?: Regex("""src="(https?://[^"]+hath\.network/[^"]+)"""", RegexOption.IGNORE_CASE).find(html)
             val imgUrl = imgMatch?.groupValues?.getOrNull(1)?.let { decodeHtml(it) }
                 ?: throw IOException("E-Hentai image not found")
-            ehPageImageCache[pageUrl] = imgUrl
+            if (ehPageImageCache.size >= 300) {
+                val expired = ehPageImageCache.entries.filter { it.value.expiresAtMs <= now }.map { it.key }
+                expired.forEach { ehPageImageCache.remove(it) }
+                if (ehPageImageCache.size >= 300) ehPageImageCache.clear()
+            }
+            ehPageImageCache[pageUrl] = CachedEhImage(imgUrl, now + 20L * 60L * 1000L)
             imgUrl
         }
     }

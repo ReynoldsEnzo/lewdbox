@@ -19,24 +19,37 @@ import java.util.concurrent.TimeUnit
  * Lightweight, dependency-free DNS-over-HTTPS (DoH) resolver using direct IP endpoints
  * (Cloudflare 1.1.1.1 / 1.0.0.1 and Google 8.8.8.8) so ISP DNS blocks/sinkholes
  * that cause "Unable to parse TLS packet header" are cleanly bypassed.
+ *
+ * Includes per-host request coalescing (prevents thundering herd), TTL-aware bounded caching,
+ * and IPv6 (AAAA) fallback for IPv6-only mobile networks.
  */
 object DohDns : Dns {
     @Volatile
     var enabled: Boolean = true
+
+    private const val MAX_CACHE_ENTRIES = 256
+    private const val MIN_TTL_SECONDS = 60L
+    private const val MAX_TTL_SECONDS = 600L
 
     private data class CacheEntry(
         val addresses: List<InetAddress>,
         val expiresAtMs: Long
     )
 
+    private data class DohAnswer(
+        val addresses: List<InetAddress>,
+        val ttlSeconds: Long
+    )
+
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val hostLocks = ConcurrentHashMap<String, Any>()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val bootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(Dns.SYSTEM)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
             .build()
     }
 
@@ -44,6 +57,7 @@ object DohDns : Dns {
 
     fun clearCache() {
         cache.clear()
+        hostLocks.clear()
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
@@ -59,32 +73,60 @@ object DohDns : Dns {
             }
         }
 
-        // Try Cloudflare 1.1.1.1 -> Cloudflare 1.0.0.1 -> Google 8.8.8.8 via direct HTTPS IP (never touches ISP DNS)
-        val endpoints = listOf(
-            "https://1.1.1.1/dns-query",
-            "https://1.0.0.1/dns-query",
-            "https://8.8.8.8/resolve"
-        )
+        // Coalesce concurrent lookups for the same host so parallel image loads share one DoH call
+        val lock = hostLocks.computeIfAbsent(cleanHost) { Any() }
+        synchronized(lock) {
+            val freshNow = System.currentTimeMillis()
+            cache[cleanHost]?.let { entry ->
+                if (entry.expiresAtMs > freshNow && entry.addresses.isNotEmpty()) {
+                    return entry.addresses
+                }
+            }
 
-        for (endpoint in endpoints) {
-            val resolved = resolveViaJsonDoh(endpoint, cleanHost)
-            if (resolved.isNotEmpty()) {
-                cache[cleanHost] = CacheEntry(
-                    addresses = resolved,
-                    expiresAtMs = now + 5L * 60L * 1000L // 5 min cache
-                )
-                return resolved
+            // Try Cloudflare 1.1.1.1 -> Cloudflare 1.0.0.1 -> Google 8.8.8.8 via direct HTTPS IP
+            val endpoints = listOf(
+                "https://1.1.1.1/dns-query",
+                "https://1.0.0.1/dns-query",
+                "https://8.8.8.8/resolve"
+            )
+
+            for (endpoint in endpoints) {
+                val ipv4 = resolveViaJsonDoh(endpoint, cleanHost, recordType = "A", expectedNumericType = 1)
+                val resolved = if (ipv4 != null && ipv4.addresses.isNotEmpty()) {
+                    ipv4
+                } else {
+                    // Fallback to IPv6 (AAAA) for IPv6-only networks/hosts
+                    resolveViaJsonDoh(endpoint, cleanHost, recordType = "AAAA", expectedNumericType = 28)
+                }
+                if (resolved != null && resolved.addresses.isNotEmpty()) {
+                    if (cache.size >= MAX_CACHE_ENTRIES) {
+                        val expired = cache.entries.filter { it.value.expiresAtMs <= freshNow }.map { it.key }
+                        expired.forEach { cache.remove(it) }
+                        if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
+                    }
+                    val ttlMs = resolved.ttlSeconds.coerceIn(MIN_TTL_SECONDS, MAX_TTL_SECONDS) * 1000L
+                    cache[cleanHost] = CacheEntry(
+                        addresses = resolved.addresses,
+                        expiresAtMs = freshNow + ttlMs
+                    )
+                    return resolved.addresses
+                }
             }
         }
 
         return Dns.SYSTEM.lookup(hostname)
     }
 
-    private fun resolveViaJsonDoh(endpoint: String, hostname: String): List<InetAddress> {
+    private fun resolveViaJsonDoh(
+        endpoint: String,
+        hostname: String,
+        recordType: String,
+        expectedNumericType: Int
+    ): DohAnswer? {
         return runCatching {
             val url = endpoint.toHttpUrl().newBuilder()
                 .addQueryParameter("name", hostname)
-                .addQueryParameter("type", "A")
+                .addQueryParameter("type", recordType)
                 .build()
 
             val req = Request.Builder()
@@ -94,22 +136,31 @@ object DohDns : Dns {
                 .build()
 
             bootstrapClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return emptyList()
+                if (!res.isSuccessful) return null
                 val body = res.body?.string().orEmpty().trim()
-                if (!body.startsWith("{")) return emptyList()
+                if (!body.startsWith("{")) return null
                 val root = json.parseToJsonElement(body).jsonObject
-                val answers = root["Answer"] as? JsonArray ?: return emptyList()
-                answers.mapNotNull { el ->
+                val answers = root["Answer"] as? JsonArray ?: return null
+                var minTtl = MAX_TTL_SECONDS
+                val addresses = answers.mapNotNull { el ->
                     val obj = el as? JsonObject ?: return@mapNotNull null
                     val type = obj["type"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                    if (type != 1) return@mapNotNull null // Type 1 = A (IPv4)
+                    if (type != expectedNumericType) return@mapNotNull null
                     val ip = obj["data"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-                    if (!ipLiteralRegex.matches(ip)) return@mapNotNull null
-                    // Ignore ISP loopback/unspecified sinkholes
-                    if (ip == "0.0.0.0" || ip.startsWith("127.")) return@mapNotNull null
+                    if (expectedNumericType == 1) {
+                        if (!ipLiteralRegex.matches(ip)) return@mapNotNull null
+                        if (ip == "0.0.0.0" || ip.startsWith("127.")) return@mapNotNull null
+                    } else {
+                        if (!ip.contains(":") || ip == "::" || ip == "::1") return@mapNotNull null
+                    }
+                    val ttl = obj["TTL"]?.jsonPrimitive?.intOrNull?.toLong()
+                    if (ttl != null && ttl > 0L) {
+                        minTtl = minOf(minTtl, ttl)
+                    }
                     runCatching { InetAddress.getByName(ip) }.getOrNull()
                 }
+                if (addresses.isEmpty()) null else DohAnswer(addresses, minTtl)
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 }

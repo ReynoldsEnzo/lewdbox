@@ -58,6 +58,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,8 +67,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.unit.sp
 import com.r34browser.app.data.model.Post
 import kotlinx.coroutines.Dispatchers
@@ -260,6 +263,7 @@ fun TiledComicImagePage(
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -279,19 +283,28 @@ fun TiledComicImagePage(
         onZoomChanged(scaleAnim.value > 1.05f)
     }
 
-    // Hands-free smooth vertical auto-scroll for long HD comics
+    // Hands-free smooth vertical auto-scroll (frame-rate and DPI independent)
     LaunchedEffect(isAutoScrolling, autoScrollSpeedIdx, session) {
         if (!isAutoScrolling || session == null) return@LaunchedEffect
         val speed = autoScrollSpeeds[autoScrollSpeedIdx]
+        val basePxPerSecond = with(density) { 120.dp.toPx() }
+        var lastFrameNanos = 0L
         while (isAutoScrolling) {
-            if (!listState.isScrollInProgress && scaleAnim.value <= 1.02f) {
-                if (!listState.canScrollForward) {
-                    isAutoScrolling = false
-                    break
+            withFrameNanos { frameNanos ->
+                val dtSec = if (lastFrameNanos == 0L) {
+                    0f
+                } else {
+                    ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 }
-                listState.scrollBy(2.8f * speed)
+                lastFrameNanos = frameNanos
+                if (dtSec > 0f && !listState.isScrollInProgress && scaleAnim.value <= 1.02f) {
+                    if (!listState.canScrollForward) {
+                        isAutoScrolling = false
+                    } else {
+                        listState.dispatchRawDelta(basePxPerSecond * speed * dtSec)
+                    }
+                }
             }
-            delay(16L)
         }
     }
 
@@ -314,6 +327,8 @@ fun TiledComicImagePage(
             } else {
                 session = opened
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = e.message ?: "HD download error"
         }
@@ -585,8 +600,9 @@ private fun ComicTileView(
 
     val bmp = bitmap
     if (bmp != null && !bmp.isRecycled) {
+        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
         Image(
-            bitmap = bmp.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = null,
             contentScale = ContentScale.FillWidth,
             modifier = Modifier

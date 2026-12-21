@@ -38,11 +38,12 @@ class CloudflareChallengeException(val targetUrl: String, message: String) : IOE
 object NetworkConfig {
     const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-    const val E621_USER_AGENT = "LewdBox/2.3 (Android; Open-Source Client)"
+    const val E621_USER_AGENT = "LewdBox/2.4 (Android; Open-Source Client)"
     const val REDDIT_USER_AGENT = "android:com.r34browser.app:v2.1.0 (by /u/r34browser)"
     const val REFERER = "https://rule34.xxx/"
 
-    private fun refererForHost(host: String): String = when {
+    internal fun refererForHost(host: String): String? = when {
+        host == "rule34.xxx" || host.endsWith(".rule34.xxx") -> REFERER
         host.contains("redgifs.com") -> "https://www.redgifs.com/"
         host.contains("reddit.com") || host.contains("redd.it") -> "https://www.reddit.com/"
         host.contains("donmai.us") || host.contains("danbooru") -> "https://danbooru.donmai.us/"
@@ -58,7 +59,7 @@ object NetworkConfig {
         host.contains("kemono.cr") || host.contains("kemono.su") -> "https://kemono.cr/"
         host.contains("coomer.st") || host.contains("coomer.su") -> "https://coomer.st/"
         host.contains("e-hentai.org") || host.contains("hath.network") -> "https://e-hentai.org/"
-        else -> REFERER
+        else -> null
     }
 
     fun createOkHttpClient(): OkHttpClient {
@@ -79,8 +80,11 @@ object NetworkConfig {
                 }
                 val builder = original.newBuilder()
                     .header("User-Agent", ua)
-                    .header("Referer", refererForHost(host))
                     .header("Accept", "application/json, text/html, text/plain, */*")
+
+                refererForHost(host)?.let { ref ->
+                    builder.header("Referer", ref)
+                }
 
                 if (host.contains("redgifs.com")) {
                     builder.header("Origin", "https://www.redgifs.com")

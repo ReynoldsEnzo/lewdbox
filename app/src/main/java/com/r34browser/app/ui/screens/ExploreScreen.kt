@@ -112,14 +112,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.r34browser.app.R34Application
 import com.r34browser.app.data.local.CollectionEntity
 import com.r34browser.app.data.local.FollowedCreatorEntity
 import com.r34browser.app.data.local.SavedSearchEntity
@@ -986,6 +992,7 @@ fun PostsStaggeredGrid(
     val gridState = rememberLazyStaggeredGridState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val config = LocalConfiguration.current
 
     // Adaptive columns for Landscape, Tablets, Foldables, and Samsung DeX
@@ -1006,7 +1013,12 @@ fun PostsStaggeredGrid(
         if (!previewAllowed) {
             null
         } else {
-            ExoPlayer.Builder(context).build().apply {
+            val appClient = (context.applicationContext as? R34Application)?.okHttpClient
+            val builder = ExoPlayer.Builder(context)
+            if (appClient != null) {
+                builder.setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(appClient)))
+            }
+            builder.build().apply {
                 volume = 0f
                 repeatMode = Player.REPEAT_MODE_ONE
                 playWhenReady = true
@@ -1014,8 +1026,22 @@ fun PostsStaggeredGrid(
         }
     }
 
-    DisposableEffect(previewPlayer) {
-        onDispose { previewPlayer?.release() }
+    DisposableEffect(lifecycleOwner, previewPlayer) {
+        val player = previewPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE) {
+                    player.pause()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                player.release()
+            }
+        }
     }
 
     val activePreviewPostId by remember(posts, previewAllowed) {

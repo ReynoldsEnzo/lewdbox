@@ -31,8 +31,8 @@ android {
         applicationId = "com.r34browser.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.3.8"
+        versionCode = 19
+        versionName = "2.4.0"
 
         val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
         val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
@@ -152,4 +152,7 @@ dependencies {
 
     // Biometric lock (Samsung fingerprint / face unlock)
     implementation("androidx.biometric:biometric:1.1.0")
+
+    // Unit testing
+    testImplementation("junit:junit:4.13.2")
 }

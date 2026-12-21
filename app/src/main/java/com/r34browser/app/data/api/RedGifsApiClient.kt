@@ -38,7 +38,8 @@ class RedGifsApiClient(
     @Volatile
     private var tokenFetchedAtMs: Long = 0L
 
-    private val resolvedSlugCache = ConcurrentHashMap<String, Pair<String, String>>()
+    private data class CachedSlug(val pair: Pair<String, String>, val expiresAtMs: Long)
+    private val resolvedSlugCache = ConcurrentHashMap<String, CachedSlug>()
 
     private suspend fun getToken(forceRefresh: Boolean = false): String = tokenMutex.withLock {
         val now = System.currentTimeMillis()
@@ -126,7 +127,11 @@ class RedGifsApiClient(
     suspend fun resolveRedGifsSlug(slug: String): Pair<String, String>? = withContext(Dispatchers.IO) {
         val clean = slug.trim().lowercase().substringBefore('?').substringBefore('#')
         if (clean.isBlank()) return@withContext null
-        resolvedSlugCache[clean]?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        resolvedSlugCache[clean]?.let { cached ->
+            if (cached.expiresAtMs > now) return@withContext cached.urls
+            resolvedSlugCache.remove(clean)
+        }
 
         runCatching {
             val body = executeAuthenticatedGet("https://api.redgifs.com/v2/gifs/$clean")
@@ -138,7 +143,12 @@ class RedGifsApiClient(
                 .ifBlank { urls["thumbnail"]?.jsonPrimitive?.contentOrNull.orEmpty() }
             if (hd.isNotBlank()) {
                 val pair = hd to poster
-                resolvedSlugCache[clean] = pair
+                if (resolvedSlugCache.size >= 200) {
+                    val expiredKeys = resolvedSlugCache.entries.filter { it.value.expiresAtMs <= now }.map { it.key }
+                    expiredKeys.forEach { resolvedSlugCache.remove(it) }
+                    if (resolvedSlugCache.size >= 200) resolvedSlugCache.clear()
+                }
+                resolvedSlugCache[clean] = CachedSlug(pair, now + 15L * 60L * 1000L)
                 pair
             } else null
         }.getOrNull()
@@ -194,7 +204,10 @@ class RedGifsApiClient(
             rawTags.add(0, "sound")
         }
 
-        val stableId = 900_000_000_000L + (abs(slug.hashCode().toLong()) % 99_999_999L)
+        // 60-bit deterministic synthetic ID (near-zero birthday collision risk)
+        val h1 = slug.hashCode().toLong() and 0xFFFFFFFFL
+        val h2 = slug.reversed().hashCode().toLong() and 0xFFFFFFFL
+        val stableId = (1L shl 60) or (h1 shl 28) or h2
         return Post(
             id = stableId,
             previewUrl = preview,

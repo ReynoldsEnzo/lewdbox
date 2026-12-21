@@ -19,6 +19,7 @@ import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.ReadingMode
 import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.model.SortMode
+import com.r34browser.app.data.security.PinHasher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -358,9 +359,11 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setVaultPins(realPin: String, decoyPin: String) {
+        val cleanReal = realPin.trim()
+        val cleanDecoy = decoyPin.trim()
         context.dataStore.edit {
-            it[Keys.CUSTOM_PIN] = realPin.trim()
-            it[Keys.DECOY_PIN] = decoyPin.trim()
+            it[Keys.CUSTOM_PIN] = if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
+            it[Keys.DECOY_PIN] = if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
         }
     }
 

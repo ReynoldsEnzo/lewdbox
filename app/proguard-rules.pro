@@ -30,8 +30,9 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Media3
--keep class androidx.media3.** { *; }
+# Media3 (AAR bundles consumer rules; keep HLS & OkHttp data source factories explicitly)
+-keep class androidx.media3.datasource.okhttp.** { *; }
+-keep class androidx.media3.exoplayer.hls.** { *; }
 
 # Keep WebView @JavascriptInterface callbacks (WebViewHttpBridge)
 -keepattributes JavascriptInterface

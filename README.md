@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.3.8)
+## Features (v2.4.0)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
@@ -30,7 +30,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
   - **Volume button navigation (`+` / `−`)** across Viewer, Reels, and Manga Reader.
   - **Optional Web Mode toggle** (hidden by default; enable in Settings if desired).
   - **Panic Shake gesture** (shake phone firmly to immediately lock and hide the app).
-  - **Double-PIN Vault** (real PIN + optional decoy PIN that opens an empty SFW session) + biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, JSON backup export/import, and **1-tap in-app GitHub Release self-updater** (streaming progress bar, automatic **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
+  - **Hardened Double-PIN Vault & Privacy**: Salted **PBKDF2-HMAC-SHA256** PIN storage (masked input, 5-attempt brute-force lockout, automatic background re-lock), strict **Decoy Safe Mode** (isolated SFW feed, hides Manga tab, API keys, PINs, Backups, and private vault storage), `android:allowBackup="false"` (blocks Google Drive cloud backup), biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, atomic full-state JSON backup export/import, and **1-tap in-app GitHub Release self-updater** (streaming progress bar, automatic **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
 
 ---
 
@@ -38,7 +38,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 1. Download the latest `.apk` from the [**Releases**](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest) page.
 2. Open the APK on your Android device (allow installation from unknown sources if prompted).
-3. For **Rule34.xxx**, tap **Get Free API Key** on launch (or paste your free `user_id` & `api_key` from *rule34.xxx → Account → Options* in **Settings**). **RedGIFs**, **Reddit**, **Danbooru**, **Yande.re**, **e621**, **Realbooru**, **Paheal**, **HentaiFox**, and **E-Hentai** work out of the box with no API key required.
+3. For **Rule34.xxx**, tap **Get Free API Key** on launch (or paste your free `user_id` & `api_key` from *rule34.xxx → Account → Options* in **Settings**). **RedGIFs**, **Reddit**, **Danbooru**, **Yande.re**, **Konachan**, **e621**, **Xbooru**, **Kemono**, **Coomer**, **Hitomi.la**, and **E-Hentai** work out of the box with no API key required.
 
 ---
 

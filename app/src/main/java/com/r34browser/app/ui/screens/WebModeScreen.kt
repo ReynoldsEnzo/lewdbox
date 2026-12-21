@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.r34browser.app.data.prefs.SettingsRepository
+import com.r34browser.app.data.security.WebViewHostPolicy
 
 private const val API_LOGIN_URL = "https://rule34.xxx/index.php?page=account&s=login"
 private const val API_OPTIONS_URL = "https://rule34.xxx/index.php?page=account&s=options"
@@ -85,6 +86,16 @@ fun WebModeScreen(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { CookieManager.getInstance().flush() }
+            runCatching {
+                webViewRef?.apply {
+                    stopLoading()
+                    loadUrl("about:blank")
+                    clearHistory()
+                    removeAllViews()
+                    destroy()
+                }
+                webViewRef = null
+            }
         }
     }
 
@@ -322,33 +333,7 @@ fun WebModeScreen(
                                     return false
                                 }
                                 val host = request?.url?.host.orEmpty().lowercase()
-                                val allowed = host.endsWith("rule34.xxx") ||
-                                    host.endsWith("redgifs.com") ||
-                                    host.endsWith("reddit.com") ||
-                                    host.endsWith("hitomi.la") ||
-                                    host.endsWith("gold-usergeneratedcontent.net") ||
-                                    host.endsWith("nhentai.net") ||
-                                    host.endsWith("hentaifox.com") ||
-                                    host.endsWith("imhentai.xxx") ||
-                                    host.endsWith("e-hentai.org") ||
-                                    host.endsWith("gelbooru.com") ||
-                                    host.endsWith("danbooru.donmai.us") ||
-                                    host.endsWith("yande.re") ||
-                                    host.endsWith("konachan.com") ||
-                                    host.endsWith("e621.net") ||
-                                    host.endsWith("xbooru.com") ||
-                                    host.endsWith("kemono.cr") ||
-                                    host.endsWith("kemono.su") ||
-                                    host.endsWith("coomer.st") ||
-                                    host.endsWith("coomer.su") ||
-                                    host.contains("cloudflare") ||
-                                    host.contains("hcaptcha") ||
-                                    host.contains("turnstile") ||
-                                    host.contains("recaptcha") ||
-                                    host.endsWith("google.com") ||
-                                    host.endsWith("gstatic.com") ||
-                                    host.contains("challenges.")
-                                return !allowed
+                                return !WebViewHostPolicy.isHostAllowed(host)
                             }
 
                             override fun onPageStarted(

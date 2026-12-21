@@ -90,10 +90,24 @@ class WebViewHttpBridge(private val appContext: Context) {
     }
 
     /**
-     * Resets the cached origin so the next fetch reloads fresh cookies after user completes verification.
+     * Resets the cached origin and disposes the offscreen WebView so the next fetch
+     * starts cleanly with fresh cookies after verification and avoids Chromium leaks.
      */
     suspend fun resetOrigin() = mutex.withLock {
         loadedOrigin = null
+        val oldWebView = webView
+        webView = null
+        if (oldWebView != null) {
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    oldWebView.stopLoading()
+                    oldWebView.removeJavascriptInterface("LewdBoxBridge")
+                    oldWebView.loadUrl("about:blank")
+                    oldWebView.clearHistory()
+                    oldWebView.destroy()
+                }
+            }
+        }
     }
 
     suspend fun fetch(url: String): WebViewFetchResult = mutex.withLock {

@@ -62,7 +62,7 @@ class R34Application : Application(), ImageLoaderFactory {
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
         mediaDownloader = MediaDownloader(this, okHttpClient)
-        backupManager = BackupManager(database.appDao(), settingsRepository)
+        backupManager = BackupManager(database, settingsRepository)
         appUpdater = AppUpdater(this, okHttpClient)
     }
 

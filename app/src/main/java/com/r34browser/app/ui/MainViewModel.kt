@@ -49,6 +49,7 @@ import com.r34browser.app.data.model.TagSuggestion
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.data.update.InstallLaunchOutcome
 import com.r34browser.app.data.update.UpdateInstallState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -375,7 +376,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fetchJob?.cancel()
         fetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else currentState.currentPage + 1
-            val currentSettings = settings.value
+            val currentSettings = settingsRepo.settingsFlow.first()
 
             _exploreState.update {
                 it.copy(
@@ -435,7 +436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (p.preloadedTagCategories.isNotEmpty()) preloadedCats.putAll(p.preloadedTagCategories)
                 }
                 if (preloadedCats.isNotEmpty()) {
-                    _tagCategoryCache.update { it + preloadedCats }
+                    _tagCategoryCache.update { trimMap(it + preloadedCats, maxSize = 600) }
                 }
 
                 _exploreState.update { prev ->
@@ -470,6 +471,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = e.message
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _exploreState.update {
                     it.copy(
@@ -667,7 +670,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (settings.value.activeBooru == source && !_exploreState.value.isCrossSearch) return
         viewModelScope.launch {
             settingsRepo.setActiveBooru(source)
-            delay(80)
             _exploreState.update { it.copy(isCrossSearch = false, posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
         }
@@ -676,7 +678,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectSubreddit(subreddit: String) {
         viewModelScope.launch {
             settingsRepo.setActiveSubreddit(subreddit)
-            delay(60)
             _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
         }
@@ -685,7 +686,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addSavedSubreddit(subreddit: String) {
         viewModelScope.launch {
             settingsRepo.addSavedSubreddit(subreddit)
-            delay(60)
             _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
             _snackbarEvents.tryEmit("Added subreddit r/${subreddit.trim().removePrefix("r/")}")
@@ -707,7 +707,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reelsFetchJob?.cancel()
         reelsFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
-            val s = settings.value
+            val s = settingsRepo.settingsFlow.first()
             _reelsState.update {
                 it.copy(
                     title = "Reels ${s.activeBooru.shortLabel}",
@@ -777,6 +777,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         endReached = fetched.isEmpty()
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _reelsState.update {
                     it.copy(isLoading = false, isLoadingMore = false, errorMessage = e.message)
@@ -862,11 +864,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepo.setActiveBooru(src)
             if (src == BooruSource.REDDIT) {
                 settingsRepo.setActiveSubreddit(creator.query)
-                delay(60)
                 _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
                 loadPosts(reset = true)
             } else {
-                delay(60)
                 applySearchTags(creator.query.split(Regex("\\s+")).filter { it.isNotBlank() })
             }
         }
@@ -883,7 +883,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDecoySafeMode(enabled: Boolean) {
         _isDecoySafeMode.value = enabled
         if (enabled) {
-            loadPosts(reset = true)
+            viewModelScope.launch {
+                val active = settingsRepo.settingsFlow.first().activeBooru
+                if (active in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)) {
+                    settingsRepo.setActiveBooru(BooruSource.RULE34)
+                }
+                _exploreState.update { it.copy(isCrossSearch = false, queryTags = emptyList(), posts = emptyList(), endReached = false) }
+                loadPosts(reset = true)
+            }
         }
     }
 
@@ -945,7 +952,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         doujinFetchJob?.cancel()
         doujinFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
-            val s = settings.value
+            val s = settingsRepo.settingsFlow.first()
             _doujinState.update {
                 it.copy(
                     query = targetQuery,
@@ -991,6 +998,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cloudflareUrl = e.targetUrl
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _doujinState.update {
                     it.copy(
@@ -1014,7 +1023,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setActiveDoujinSource(source: DoujinSource) {
         viewModelScope.launch {
             settingsRepo.setActiveDoujinSource(source)
-            delay(80)
             _doujinState.update { it.copy(items = emptyList(), endReached = false) }
             loadDoujins(reset = true)
         }
@@ -1023,7 +1031,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDoujinLanguage(language: DoujinLanguage) {
         viewModelScope.launch {
             settingsRepo.setDoujinLanguage(language)
-            delay(80)
             loadDoujins(reset = true)
         }
     }
@@ -1031,7 +1038,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDoujinSort(sort: DoujinSort) {
         viewModelScope.launch {
             settingsRepo.setDoujinSort(sort)
-            delay(80)
             _doujinState.update { it.copy(items = emptyList(), endReached = false) }
             loadDoujins(reset = true)
         }
@@ -1084,6 +1090,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _doujinReaderState.update {
                     it.copy(isLoading = false, errorMessage = e.message, cloudflareUrl = e.targetUrl)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _doujinReaderState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "Failed to open manga")
@@ -1263,7 +1271,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_notesMap.value.containsKey(postId)) return
         viewModelScope.launch {
             val notes = api.fetchDanbooruNotes(postId)
-            _notesMap.update { it + (postId to notes) }
+            _notesMap.update { trimMap(it + (postId to notes), maxSize = 80) }
         }
     }
 
@@ -1273,7 +1281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _loadingCommentsPostId.value = postId
             val s = settings.value
             val comments = api.fetchComments(postId, s.userId, s.apiKey)
-            _commentsMap.update { it + (postId to comments) }
+            _commentsMap.update { trimMap(it + (postId to comments), maxSize = 80) }
             if (_loadingCommentsPostId.value == postId) {
                 _loadingCommentsPostId.value = null
             }
@@ -1288,9 +1296,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val s = settings.value
             val fetched = api.fetchTagCategories(missing, s.userId, s.apiKey)
             if (fetched.isNotEmpty()) {
-                _tagCategoryCache.update { it + fetched }
+                _tagCategoryCache.update { trimMap(it + fetched, maxSize = 600) }
             }
         }
+    }
+
+    private fun <K, V> trimMap(map: Map<K, V>, maxSize: Int): Map<K, V> {
+        if (map.size <= maxSize) return map
+        return map.entries.drop(map.size - maxSize).associate { it.key to it.value }
     }
 
     fun toggleFavorite(post: Post) {
@@ -1497,6 +1510,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (totalImported > 0) "Imported $totalImported favorite(s) from rule34.xxx!"
                     else "No public favorites found on account #$uid."
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _snackbarEvents.tryEmit("Favorites import error: ${e.message}")
             } finally {
@@ -1546,7 +1561,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepo.setApiCredentials(userId, apiKey)
             _snackbarEvents.tryEmit("Rule34 credentials saved")
             if (reloadAfter) {
-                delay(120)
                 loadPosts(reset = true)
             }
         }
@@ -1556,8 +1570,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.setGelbooruCredentials(userId, apiKey)
             _snackbarEvents.tryEmit("Gelbooru credentials saved")
-            if (settings.value.activeBooru == BooruSource.GELBOORU) {
-                delay(100)
+            if (settingsRepo.settingsFlow.first().activeBooru == BooruSource.GELBOORU) {
                 loadPosts(reset = true)
             }
         }
@@ -1570,7 +1583,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.addBlacklistTag(tag)
             _snackbarEvents.tryEmit("Added \"$tag\" to blacklist")
-            delay(100)
             loadPosts(reset = true)
         }
     }
@@ -1578,7 +1590,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeBlacklistTag(tag: String) {
         viewModelScope.launch {
             settingsRepo.removeBlacklistTag(tag)
-            delay(100)
             loadPosts(reset = true)
         }
     }
@@ -1668,8 +1679,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.setDiscreetIcon(enabled)
             val pm = app.packageManager
-            val defaultAlias = ComponentName(app.packageName, "${app.packageName}.DefaultLauncherAlias")
-            val discreetAlias = ComponentName(app.packageName, "${app.packageName}.DiscreetLauncherAlias")
+            // Activity-alias names resolve against the manifest namespace (com.r34browser.app),
+            // even in debug builds where applicationId has a ".debug" suffix.
+            val defaultAlias = ComponentName(app.packageName, "com.r34browser.app.DefaultLauncherAlias")
+            val discreetAlias = ComponentName(app.packageName, "com.r34browser.app.DiscreetLauncherAlias")
 
             pm.setComponentEnabledSetting(
                 if (enabled) discreetAlias else defaultAlias,
@@ -1690,7 +1703,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDefaultMinScore(score: Int) = viewModelScope.launch {
         settingsRepo.setDefaultMinScore(score)
-        delay(100)
         loadPosts(reset = true)
     }
 

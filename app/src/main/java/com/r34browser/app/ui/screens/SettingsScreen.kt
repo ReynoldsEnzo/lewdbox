@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
@@ -74,6 +75,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,6 +98,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     settings: AppSettings,
     storageBreakdown: StorageBreakdown,
+    isDecoySafeMode: Boolean = false,
     isImportingFavorites: Boolean,
     onSaveApiCredentials: (String, String) -> Unit,
     onSaveGelbooruCredentials: (String, String) -> Unit,
@@ -141,8 +145,9 @@ fun SettingsScreen(
     var apiKeyInput by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var gelUserIdInput by remember(settings.gelbooruUserId) { mutableStateOf(settings.gelbooruUserId) }
     var gelApiKeyInput by remember(settings.gelbooruApiKey) { mutableStateOf(settings.gelbooruApiKey) }
-    var realPinInput by remember(settings.customPin) { mutableStateOf(settings.customPin) }
-    var decoyPinInput by remember(settings.decoyPin) { mutableStateOf(settings.decoyPin) }
+    // Never pre-fill PIN inputs from stored PBKDF2 hashes
+    var realPinInput by remember { mutableStateOf("") }
+    var decoyPinInput by remember { mutableStateOf("") }
     var smartPasteInput by remember { mutableStateOf("") }
     var blacklistInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
@@ -179,9 +184,10 @@ fun SettingsScreen(
             )
         }
 
-        // Section 1: Rule34 API
-        item {
-            SettingsCard(title = "Rule34 API Key (Free)", icon = Icons.Default.Key) {
+        // Section 1: Rule34 API (hidden in Decoy Safe Mode)
+        if (!isDecoySafeMode) {
+            item {
+                SettingsCard(title = "Rule34 API Key (Free)", icon = Icons.Default.Key) {
                 Text(
                     text = "rule34.xxx requires a free account. Sign in first, then open Account → Options → bottom (API Access Credentials → Generate New Key & Save).",
                     style = MaterialTheme.typography.bodySmall,
@@ -336,13 +342,13 @@ fun SettingsScreen(
         }
 
         // Optional Gelbooru API Key section
-        item {
-            SettingsCard(title = "Gelbooru API Key (Optional)", icon = Icons.Default.Key) {
-                Text(
-                    "RedGIFs, Reddit, Danbooru, Yande.re, e621, Realbooru, and Paheal work without an API key. If you use Gelbooru, enter your free key below.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            item {
+                SettingsCard(title = "Gelbooru API Key (Optional)", icon = Icons.Default.Key) {
+                    Text(
+                        "RedGIFs, Reddit, Danbooru, Yande.re, Konachan, e621, and Xbooru work without an API key. If you use Gelbooru, enter your free key below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 OutlinedTextField(
                     value = gelUserIdInput,
                     onValueChange = { gelUserIdInput = it },
@@ -365,6 +371,7 @@ fun SettingsScreen(
                     Text("Save Gelbooru")
                 }
             }
+        }
         }
 
         // Section 2: Appearance & AMOLED Theme
@@ -571,38 +578,70 @@ fun SettingsScreen(
                     onCheckedChange = onSetRecordHistory
                 )
 
-                Text(
-                    "Double-PIN Vault (Optional)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    "Set a primary PIN, plus an optional decoy PIN that opens an empty SFW (Safe) session.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = realPinInput,
-                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) realPinInput = it },
-                        label = { Text("Primary PIN") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                if (!isDecoySafeMode) {
+                    Text(
+                        "Double-PIN Vault (Optional)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    OutlinedTextField(
-                        value = decoyPinInput,
-                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
-                        label = { Text("Decoy PIN (Safe)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        if (settings.customPin.isNotBlank()) {
+                            "PIN lock is active (stored as salted PBKDF2 hash). Enter new PINs below to update, or tap Disable."
+                        } else {
+                            "Set a primary PIN, plus an optional decoy PIN that opens an empty SFW (Safe) session."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                OutlinedButton(
-                    onClick = { onSaveVaultPins(realPinInput, decoyPinInput) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(if (realPinInput.isBlank()) "Disable PIN Lock" else "Save PIN Codes")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = realPinInput,
+                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) realPinInput = it },
+                            label = { Text(if (settings.customPin.isNotBlank()) "New Primary PIN" else "Primary PIN") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = decoyPinInput,
+                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
+                            label = { Text(if (settings.decoyPin.isNotBlank()) "New Decoy PIN" else "Decoy PIN (Safe)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                if (realPinInput.isNotBlank()) {
+                                    onSaveVaultPins(realPinInput, decoyPinInput)
+                                    realPinInput = ""
+                                    decoyPinInput = ""
+                                }
+                            },
+                            enabled = realPinInput.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Save PINs", fontSize = 12.sp)
+                        }
+                        if (settings.customPin.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSaveVaultPins("", "")
+                                    realPinInput = ""
+                                    decoyPinInput = ""
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Disable Lock", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -883,11 +922,12 @@ fun SettingsScreen(
             }
         }
 
-        // Section 6: Backup Export / Import
+        // Section 6: Backup Export / Import (hidden in Decoy Safe Mode)
+        if (!isDecoySafeMode) {
         item {
             SettingsCard(title = "Backup (Favorites & Collections)", icon = Icons.Default.Save) {
                 Text(
-                    "Export your favorites, collections, saved searches, and blacklist to a JSON file so you never lose your data when switching devices.",
+                    "Export your favorites, collections, manga progress, creators, saved searches, and blacklist to a JSON file so you never lose your data when switching devices.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -915,6 +955,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
 
         // Section 7: Advanced Storage Manager & Cache
