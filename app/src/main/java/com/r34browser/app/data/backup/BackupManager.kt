@@ -20,11 +20,11 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class BackupFavorite(
     val id: Long,
-    val previewUrl: String,
-    val sampleUrl: String,
+    val previewUrl: String = "",
+    val sampleUrl: String = "",
     val fileUrl: String,
-    val width: Int,
-    val height: Int,
+    val width: Int = 0,
+    val height: Int = 0,
     val owner: String = "",
     val rating: String = "explicit",
     val score: Int = 0,
