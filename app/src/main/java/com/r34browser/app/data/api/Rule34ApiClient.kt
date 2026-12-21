@@ -54,6 +54,7 @@ object NetworkConfig {
         host.contains("nhentai.net") -> "https://nhentai.net/"
         host.contains("hentaifox.com") -> "https://hentaifox.com/"
         host.contains("imhentai.xxx") -> "https://imhentai.xxx/"
+        host.contains("gold-usergeneratedcontent.net") || host.contains("hitomi.la") -> "https://hitomi.la/"
         host.contains("kemono.cr") || host.contains("kemono.su") -> "https://kemono.cr/"
         host.contains("coomer.st") || host.contains("coomer.su") -> "https://coomer.st/"
         host.contains("e-hentai.org") || host.contains("hath.network") -> "https://e-hentai.org/"

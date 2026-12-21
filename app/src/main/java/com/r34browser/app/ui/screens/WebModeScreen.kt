@@ -3,6 +3,7 @@ package com.r34browser.app.ui.screens
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -79,6 +80,7 @@ fun WebModeScreen(
     var currentUrl by remember { mutableStateOf(startUrl) }
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var sslBlockError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -291,6 +293,8 @@ fun WebModeScreen(
                                 val allowed = host.endsWith("rule34.xxx") ||
                                     host.endsWith("redgifs.com") ||
                                     host.endsWith("reddit.com") ||
+                                    host.endsWith("hitomi.la") ||
+                                    host.endsWith("gold-usergeneratedcontent.net") ||
                                     host.endsWith("nhentai.net") ||
                                     host.endsWith("hentaifox.com") ||
                                     host.endsWith("imhentai.xxx") ||
@@ -315,10 +319,36 @@ fun WebModeScreen(
                                 return !allowed
                             }
 
+                            override fun onPageStarted(
+                                view: WebView?,
+                                url: String?,
+                                favicon: android.graphics.Bitmap?
+                            ) {
+                                sslBlockError = null
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    val desc = error?.description?.toString().orEmpty()
+                                    if (desc.contains("SSL", ignoreCase = true) ||
+                                        desc.contains("RESET", ignoreCase = true) ||
+                                        desc.contains("REFUSED", ignoreCase = true)
+                                    ) {
+                                        sslBlockError = desc
+                                    }
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 val loadedUrl = url.orEmpty()
                                 currentUrl = loadedUrl
-                                runCatching { CookieManager.getInstance().flush() }
+                                if (loadedUrl.startsWith("http")) {
+                                    runCatching { CookieManager.getInstance().flush() }
+                                }
                                 // Only hide ad widgets in regular Web Mode (never hide #header or iframes during login/verification!)
                                 if (!cloudflareVerifyMode && !apiHelperMode) {
                                     view?.evaluateJavascript(
@@ -357,6 +387,46 @@ fun WebModeScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            sslBlockError?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(20.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Blocked by System DNS / VPN ($err)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = "Android WebView uses your phone's System DNS/VPN (not in-app DoH). To unblock this site in WebView, set Android Settings → Connections → Private DNS → one.one.one.one, or switch to Hitomi / E-Hentai which work natively without Cloudflare!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    sslBlockError = null
+                                    webViewRef?.reload()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Retry") }
+                            OutlinedButton(
+                                onClick = onBack,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Go Back") }
+                        }
+                    }
+                }
+            }
         }
     }
 }

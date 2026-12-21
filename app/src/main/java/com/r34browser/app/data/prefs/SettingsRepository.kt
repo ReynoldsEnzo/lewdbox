@@ -46,7 +46,7 @@ data class AppSettings(
         "gonewild",
         "ecchi"
     ),
-    val activeDoujinSource: DoujinSource = DoujinSource.HENTAIFOX,
+    val activeDoujinSource: DoujinSource = DoujinSource.HITOMI,
     val doujinLanguage: DoujinLanguage = DoujinLanguage.ALL,
     val doujinSort: DoujinSort = DoujinSort.POPULAR,
     val readingMode: ReadingMode = ReadingMode.WEBTOON,

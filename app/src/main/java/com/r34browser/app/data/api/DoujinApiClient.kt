@@ -7,6 +7,9 @@ import com.r34browser.app.data.model.DoujinSort
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,6 +28,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 class DoujinApiClient(
@@ -37,6 +43,40 @@ class DoujinApiClient(
 
     private val ehPageImageCache = ConcurrentHashMap<String, String>()
 
+    private data class HitomiGgState(
+        val bPrefix: String,
+        val defaultO: Int,
+        val altO: Int,
+        val altCases: Set<Int>,
+        val fetchedAtMs: Long
+    ) {
+        fun sFromHash(hash: String): Int {
+            if (hash.length < 3) return 0
+            val hex = hash.takeLast(1) + hash.substring(hash.length - 3, hash.length - 1)
+            return hex.toIntOrNull(16) ?: 0
+        }
+
+        fun m(g: Int): Int = if (altCases.contains(g)) altO else defaultO
+
+        fun webpPageUrl(hash: String): String {
+            val s = sFromHash(hash)
+            val sub = "w${1 + m(s)}"
+            return "https://$sub.gold-usergeneratedcontent.net/$bPrefix$s/$hash.webp"
+        }
+
+        fun coverThumbUrl(hash: String): String {
+            if (hash.length < 3) return ""
+            val s = sFromHash(hash)
+            val prefix = if (m(s) == 0) "atn" else "btn"
+            val a = hash.takeLast(1)
+            val b = hash.substring(hash.length - 3, hash.length - 1)
+            return "https://$prefix.gold-usergeneratedcontent.net/webpbigtn/$a/$b/$hash.webp"
+        }
+    }
+
+    @Volatile
+    private var cachedHitomiGg: HitomiGgState? = null
+
     suspend fun fetchGalleries(
         source: DoujinSource,
         query: String,
@@ -44,6 +84,7 @@ class DoujinApiClient(
         sort: DoujinSort = DoujinSort.POPULAR,
         page: Int // 0-indexed
     ): List<DoujinSummary> = when (source) {
+        DoujinSource.HITOMI -> fetchHitomiGalleries(query, language, sort, page)
         DoujinSource.NHENTAI -> fetchNhentaiGalleries(query, language, sort, page)
         DoujinSource.HENTAIFOX -> fetchHentaiFoxGalleries(query, language, sort, page)
         DoujinSource.IMHENTAI -> fetchImHentaiGalleries(query, language, sort, page)
@@ -51,10 +92,208 @@ class DoujinApiClient(
     }
 
     suspend fun fetchDetail(summary: DoujinSummary): DoujinDetail = when (summary.source) {
+        DoujinSource.HITOMI -> fetchHitomiDetail(summary)
         DoujinSource.NHENTAI -> fetchNhentaiDetail(summary)
         DoujinSource.HENTAIFOX -> fetchHentaiFoxDetail(summary)
         DoujinSource.IMHENTAI -> fetchImHentaiDetail(summary)
         DoujinSource.EHENTAI -> fetchEHentaiDetail(summary)
+    }
+
+    // ==================== HITOMI.LA (ZERO CLOUDFLARE STATIC CDN) ====================
+
+    private suspend fun getHitomiGg(): HitomiGgState = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        cachedHitomiGg?.let { existing ->
+            if (now - existing.fetchedAtMs < 15L * 60L * 1000L) return@withContext existing
+        }
+        val req = Request.Builder()
+            .url("https://ltn.gold-usergeneratedcontent.net/gg.js")
+            .header("Referer", "https://hitomi.la/")
+            .get()
+            .build()
+        okHttpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("Hitomi CDN HTTP ${res.code}")
+            val js = res.body?.string().orEmpty()
+            val bPrefix = Regex("""b:\s*'([^']+)'""").find(js)?.groupValues?.getOrNull(1)
+                ?: throw IOException("Unable to parse Hitomi gg.js")
+            val defaultO = Regex("""var\s+o\s*=\s*(\d+)""").find(js)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val altO = Regex("""o\s*=\s*(\d+)\s*;\s*break""").find(js)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (1 - defaultO)
+            val cases = Regex("""case\s+(\d+):""").findAll(js).mapNotNull { it.groupValues[1].toIntOrNull() }.toHashSet()
+            HitomiGgState(
+                bPrefix = bPrefix,
+                defaultO = defaultO,
+                altO = altO,
+                altCases = cases,
+                fetchedAtMs = now
+            ).also { cachedHitomiGg = it }
+        }
+    }
+
+    private fun hitomiLangSlug(language: DoujinLanguage): String = when (language) {
+        DoujinLanguage.ALL -> "all"
+        DoujinLanguage.ENGLISH -> "english"
+        DoujinLanguage.FRENCH -> "french"
+        DoujinLanguage.JAPANESE -> "japanese"
+    }
+
+    private fun fetchNozomiIds(url: String, page: Int, pageSize: Int = 20): List<String> {
+        val startByte = page * pageSize * 4
+        val endByte = startByte + (pageSize * 4) - 1
+        val req = Request.Builder()
+            .url(url)
+            .header("Referer", "https://hitomi.la/")
+            .header("Range", "bytes=$startByte-$endByte")
+            .get()
+            .build()
+        return okHttpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful && res.code != 206) return emptyList()
+            val bytes = res.body?.bytes() ?: return emptyList()
+            if (bytes.size < 4) return emptyList()
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            val count = bytes.size / 4
+            val ids = ArrayList<String>(count)
+            for (i in 0 until count) {
+                val id = buf.int
+                if (id > 0) ids.add(id.toString())
+            }
+            ids
+        }
+    }
+
+    private suspend fun fetchHitomiGalleries(
+        query: String,
+        language: DoujinLanguage,
+        sort: DoujinSort,
+        page: Int
+    ): List<DoujinSummary> = withContext(Dispatchers.IO) {
+        val gg = getHitomiGg()
+        val cleaned = query.trim().removePrefix("#")
+
+        // Direct gallery ID lookup
+        if (page == 0 && cleaned.matches(Regex("^\\d{4,8}$"))) {
+            val detail = fetchHitomiDetail(
+                DoujinSummary(id = cleaned, source = DoujinSource.HITOMI, title = "#$cleaned", coverUrl = "")
+            )
+            return@withContext listOf(detail.summary)
+        }
+
+        val lang = hitomiLangSlug(language)
+        val base = "https://ltn.gold-usergeneratedcontent.net"
+
+        val ids: List<String> = if (cleaned.isBlank()) {
+            val nozomiUrl = when (sort) {
+                DoujinSort.POPULAR -> "$base/popular/year-$lang.nozomi"
+                DoujinSort.POPULAR_WEEK -> "$base/popular/week-$lang.nozomi"
+                DoujinSort.POPULAR_TODAY -> "$base/popular/today-$lang.nozomi"
+                DoujinSort.LATEST -> "$base/index-$lang.nozomi"
+            }
+            fetchNozomiIds(nozomiUrl, page)
+        } else {
+            val normalized = cleaned.lowercase().replace("_", " ").trim()
+            val encoded = URLEncoder.encode(normalized, "UTF-8").replace("+", "%20")
+            val candidates = buildList {
+                add("$base/tag/$encoded-$lang.nozomi")
+                add("$base/tag/female:$encoded-$lang.nozomi")
+                add("$base/tag/male:$encoded-$lang.nozomi")
+                add("$base/artist/$encoded-$lang.nozomi")
+                add("$base/series/$encoded-$lang.nozomi")
+                add("$base/character/$encoded-$lang.nozomi")
+                if (lang != "all") {
+                    add("$base/tag/$encoded-all.nozomi")
+                    add("$base/artist/$encoded-all.nozomi")
+                    add("$base/series/$encoded-all.nozomi")
+                }
+            }
+            var found = emptyList<String>()
+            for (cand in candidates) {
+                val res = runCatching { fetchNozomiIds(cand, page) }.getOrDefault(emptyList())
+                if (res.isNotEmpty()) {
+                    found = res
+                    break
+                }
+            }
+            found
+        }
+
+        if (ids.isEmpty()) return@withContext emptyList()
+
+        coroutineScope {
+            ids.map { gid ->
+                async {
+                    runCatching { fetchHitomiGalleryJson(gid)?.let { parseHitomiSummary(it, gid, gg) } }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private fun fetchHitomiGalleryJson(id: String): JsonObject? {
+        val req = Request.Builder()
+            .url("https://ltn.gold-usergeneratedcontent.net/galleries/$id.js")
+            .header("Referer", "https://hitomi.la/")
+            .get()
+            .build()
+        return okHttpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val raw = res.body?.string().orEmpty()
+            val start = raw.indexOf('{')
+            if (start < 0) return null
+            json.parseToJsonElement(raw.substring(start).trim()).jsonObject
+        }
+    }
+
+    private fun parseHitomiSummary(obj: JsonObject, id: String, gg: HitomiGgState): DoujinSummary {
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "Gallery #$id"
+        val lang = obj["language"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val files = obj["files"] as? JsonArray ?: JsonArray(emptyList())
+        val firstHash = (files.firstOrNull() as? JsonObject)?.get("hash")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val coverUrl = if (firstHash.length >= 3) gg.coverThumbUrl(firstHash) else ""
+        val tags = (obj["tags"] as? JsonArray)?.mapNotNull {
+            (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull
+        }.orEmpty()
+        return DoujinSummary(
+            id = id,
+            source = DoujinSource.HITOMI,
+            title = decodeHtml(title),
+            coverUrl = coverUrl,
+            pageCount = files.size,
+            language = lang,
+            tags = tags.take(15)
+        )
+    }
+
+    private suspend fun fetchHitomiDetail(summary: DoujinSummary): DoujinDetail = withContext(Dispatchers.IO) {
+        val gg = getHitomiGg()
+        val obj = fetchHitomiGalleryJson(summary.id)
+            ?: throw IOException("Hitomi gallery #${summary.id} not found")
+        val parsedSummary = parseHitomiSummary(obj, summary.id, gg)
+        val files = obj["files"] as? JsonArray ?: JsonArray(emptyList())
+        val pages = files.mapNotNull { el ->
+            val fObj = el as? JsonObject ?: return@mapNotNull null
+            val hash = fObj["hash"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            if (hash.length < 3) return@mapNotNull null
+            gg.webpPageUrl(hash)
+        }
+        val artists = (obj["artists"] as? JsonArray)?.mapNotNull {
+            (it as? JsonObject)?.get("artist")?.jsonPrimitive?.contentOrNull
+        }.orEmpty()
+        val parodies = (obj["parodys"] as? JsonArray)?.mapNotNull {
+            (it as? JsonObject)?.get("parody")?.jsonPrimitive?.contentOrNull
+        }.orEmpty()
+        val characters = (obj["characters"] as? JsonArray)?.mapNotNull {
+            (it as? JsonObject)?.get("character")?.jsonPrimitive?.contentOrNull
+        }.orEmpty()
+        val tags = (obj["tags"] as? JsonArray)?.mapNotNull {
+            (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull
+        }.orEmpty()
+
+        DoujinDetail(
+            summary = parsedSummary.copy(pageCount = pages.size),
+            pages = pages,
+            artists = artists,
+            parodies = parodies,
+            characters = characters,
+            tags = tags
+        )
     }
 
     // ==================== NHENTAI ====================

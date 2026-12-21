@@ -23,14 +23,15 @@ enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: S
 }
 
 enum class DoujinSource(val label: String, val baseUrl: String) {
+    HITOMI("Hitomi", "https://hitomi.la"),
+    EHENTAI("E-Hentai", "https://e-hentai.org"),
     NHENTAI("nhentai", "https://nhentai.net"),
     HENTAIFOX("HentaiFox", "https://hentaifox.com"),
-    IMHENTAI("IMHentai", "https://imhentai.xxx"),
-    EHENTAI("E-Hentai", "https://e-hentai.org");
+    IMHENTAI("IMHentai", "https://imhentai.xxx");
 
     companion object {
         fun fromName(name: String?): DoujinSource =
-            entries.find { it.name.equals(name, ignoreCase = true) } ?: HENTAIFOX
+            entries.find { it.name.equals(name, ignoreCase = true) } ?: HITOMI
     }
 }
 
@@ -312,6 +313,7 @@ data class DoujinSummary(
     val uniqueKey: String get() = "${source.name}_$id"
     val webUrl: String
         get() = when (source) {
+            DoujinSource.HITOMI -> "https://hitomi.la/galleries/$id.html"
             DoujinSource.NHENTAI -> "https://nhentai.net/g/$id/"
             DoujinSource.HENTAIFOX -> "https://hentaifox.com/gallery/$id/"
             DoujinSource.IMHENTAI -> "https://imhentai.xxx/gallery/$id/"

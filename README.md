@@ -9,14 +9,14 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.3.3)
+## Features (v2.3.4)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, and automatic RedGIFs resolution), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **e621**, **Gelbooru**, **Realbooru**, **Rule34 Paheal**, **Kemono** (Patreon/Fanbox/Gumroad creator archives), and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
   - **For You** feed generated 100% locally from your favorite tags + **Following** list for artists, tags, creators, and subreddits.
   - **Surprise / Random** button in Explore & Viewer, **Quick Format Filters** (*Vertical*, *Landscape*, *Long Comic*, *With Sound*, *HD+*), **Pinned Search Presets**, and **Long-Press Multi-Select** (batch download, batch favorite, or batch add to a Collection).
   - **Optional Grid Auto Video Preview** (Wi-Fi-aware silent inline video preview in the Explore grid).
-- **Multi-Source Manga / Doujinshi Reader (4 Sources)**: Browse **HentaiFox**, **IMHentai**, **nhentai** (supports direct `#177013` code lookup + built-in WebView session bridge if Cloudflare prompts), and **E-Hentai** with **Best / Popular, Top Week, Top Today & Latest** sorting, language filters (`All`, `English`, `French`, `Japanese`), built-in **Cloudflare 1.1.1.1 Encrypted DNS (DoH)** to bypass ISP DNS blocks/TLS errors, 3 reading modes (**Vertical Webtoon** with **Hands-Free Auto-Scroll** `0.5×–3×`, **Manga R → L**, **Pages L → R**), automatic last-page resume, and full offline chapter downloads.
+- **Multi-Source Manga / Doujinshi Reader (5 Sources)**: Browse **Hitomi.la** (1.5M+ galleries, zero Cloudflare, direct static CDN), **E-Hentai** (zero Cloudflare), **HentaiFox**, **IMHentai**, and **nhentai** (supports direct `#code` lookup + built-in WebView session bridge if Cloudflare prompts) with **Best / Popular, Top Week, Top Today & Latest** sorting, language filters (`All`, `English`, `French`, `Japanese`), built-in **Cloudflare 1.1.1.1 Encrypted DNS (DoH)** to bypass ISP DNS blocks/TLS errors, 3 reading modes (**Vertical Webtoon** with **Hands-Free Auto-Scroll** `0.5×–3×`, **Manga R → L**, **Pages L → R**), automatic last-page resume, and full offline chapter downloads.
 - **Full-Screen Video Reels & Pro Video Controls**:
   - TikTok-style vertical swipe video player on any source, **or** launch Reels directly from your Favorites or any Collection!
   - **A–B Segment Loop** (repeat any custom clip range), **1-Tap HD Frame Snapshot** (saves exact paused/playing video frame as PNG to Downloads), vertical brightness/volume gestures, double-tap `-5s`/`+5s`, playback speed (`0.5×–2×`), and quick **Portrait/Landscape rotation**.

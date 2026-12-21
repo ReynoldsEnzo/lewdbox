@@ -130,10 +130,10 @@ fun DoujinScreen(
                     onValueChange = { searchInput = it },
                     placeholder = {
                         Text(
-                            text = if (activeSource == DoujinSource.NHENTAI) {
-                                "Search tag, title, or code (#177013)..."
-                            } else {
-                                "Search manga / doujinshi..."
+                            text = when (activeSource) {
+                                DoujinSource.HITOMI -> "Search tag, artist, or ID (#2891042)..."
+                                DoujinSource.NHENTAI -> "Search tag, title, or code (#177013)..."
+                                else -> "Search manga / doujinshi..."
                             },
                             fontSize = 13.sp
                         )
@@ -247,11 +247,15 @@ fun DoujinScreen(
                                     OutlinedButton(onClick = onRefresh) {
                                         Text("Retry")
                                     }
-                                    if (activeSource == DoujinSource.NHENTAI) {
-                                        OutlinedButton(onClick = { onSourceChange(DoujinSource.HENTAIFOX) }) {
-                                            Text("Switch to HentaiFox")
-                                        }
+                                    OutlinedButton(onClick = { onSourceChange(DoujinSource.HITOMI) }) {
+                                        Text("Use Hitomi (No CF)")
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = { onSourceChange(DoujinSource.EHENTAI) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Switch to E-Hentai (No Cloudflare)")
                                 }
                             }
                         }
