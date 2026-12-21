@@ -31,8 +31,8 @@ android {
         applicationId = "com.r34browser.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.1.0"
+        versionCode = 8
+        versionName = "2.2.0"
 
         val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
         val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
@@ -136,8 +136,9 @@ dependencies {
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
-    // Video Playback (Media3 ExoPlayer)
+    // Video Playback (Media3 ExoPlayer + HLS for Reddit audio)
     implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.0")
 

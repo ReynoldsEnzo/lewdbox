@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ fun LibraryScreen(
     onCreateCollection: (String) -> Unit,
     onDeleteCollection: (Long) -> Unit,
     onDownloadCollection: (List<Post>) -> Unit,
+    onPlayVideosAsReels: (List<Post>, String) -> Unit,
     onImportAccountFavorites: () -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -176,6 +178,11 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (collectionPosts.isNotEmpty()) {
+                    if (collectionPosts.any { it.mediaType == MediaType.VIDEO }) {
+                        IconButton(onClick = { onPlayVideosAsReels(collectionPosts, openedCollection.name) }) {
+                            Icon(Icons.Default.PlayCircle, contentDescription = "Lire vidéos en Reels", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     TextButton(onClick = { onDownloadCollection(collectionPosts) }) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -217,16 +224,23 @@ fun LibraryScreen(
         ) {
             Text("Favoris & Listes", style = MaterialTheme.typography.titleLarge)
             when (selectedTab) {
-                0 -> TextButton(
-                    onClick = onImportAccountFavorites,
-                    enabled = !isImportingFavorites
-                ) {
-                    if (isImportingFavorites) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Importer r34", fontSize = 12.sp)
+                0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (favorites.any { it.mediaType == MediaType.VIDEO }) {
+                        IconButton(onClick = { onPlayVideosAsReels(favorites, "Reels Favoris") }) {
+                            Icon(Icons.Default.PlayCircle, contentDescription = "Lire vidéos en Reels", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    TextButton(
+                        onClick = onImportAccountFavorites,
+                        enabled = !isImportingFavorites
+                    ) {
+                        if (isImportingFavorites) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Importer r34", fontSize = 12.sp)
+                        }
                     }
                 }
                 2 -> TextButton(onClick = { showCreateDialog = true }) {

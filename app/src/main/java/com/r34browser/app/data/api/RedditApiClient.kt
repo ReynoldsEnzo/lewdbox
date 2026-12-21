@@ -158,18 +158,21 @@ class RedditApiClient(
         var sampleUrl = ""
         var bestPreview = previewUrl
         var hasSound = false
+        val galleryUrls = mutableListOf<String>()
 
-        // 1. Native Reddit video (v.redd.it)
+        // 1. Native Reddit video (v.redd.it): prefer HLS (.m3u8) for full native audio via Media3 HLS!
         val redditVideo = ((obj["secure_media"] as? JsonObject)?.get("reddit_video") as? JsonObject)
             ?: ((obj["media"] as? JsonObject)?.get("reddit_video") as? JsonObject)
             ?: (((obj["crosspost_parent_list"] as? JsonArray)?.firstOrNull() as? JsonObject)
                 ?.get("secure_media") as? JsonObject)?.get("reddit_video") as? JsonObject
 
         if (redditVideo != null) {
+            val hls = redditVideo["hls_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val fallback = redditVideo["fallback_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (fallback.isNotBlank()) {
-                fileUrl = fallback
-                sampleUrl = fallback
+            val bestVideo = hls.ifBlank { fallback }
+            if (bestVideo.isNotBlank()) {
+                fileUrl = bestVideo
+                sampleUrl = fallback.ifBlank { bestVideo }
                 width = redditVideo["width"]?.jsonPrimitive?.intOrNull ?: width
                 height = redditVideo["height"]?.jsonPrimitive?.intOrNull ?: height
                 hasSound = redditVideo["has_audio"]?.jsonPrimitive?.booleanOrNull
@@ -204,19 +207,28 @@ class RedditApiClient(
             }
         }
 
-        // 4. Reddit Gallery (multi-image)
+        // 4. Reddit Gallery (multi-image: extract ALL ordered gallery photos!)
         if (fileUrl.isBlank() && !videosOnly && obj["is_gallery"]?.jsonPrimitive?.booleanOrNull == true) {
             val metadata = obj["media_metadata"] as? JsonObject
-            val firstMedia = metadata?.values?.firstOrNull() as? JsonObject
-            val src = firstMedia?.get("s") as? JsonObject
-            val galleryUrl = src?.get("u")?.jsonPrimitive?.contentOrNull
-                ?: src?.get("gif")?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (galleryUrl.isNotBlank()) {
-                fileUrl = galleryUrl
-                sampleUrl = galleryUrl
-                bestPreview = galleryUrl
-                width = src?.get("x")?.jsonPrimitive?.intOrNull ?: width
-                height = src?.get("y")?.jsonPrimitive?.intOrNull ?: height
+            val orderedIds = ((obj["gallery_data"] as? JsonObject)?.get("items") as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.get("media_id")?.jsonPrimitive?.contentOrNull }
+                .orEmpty()
+            val keys = if (orderedIds.isNotEmpty()) orderedIds else metadata?.keys?.toList().orEmpty()
+            keys.forEach { key ->
+                val mediaObj = metadata?.get(key) as? JsonObject ?: return@forEach
+                val src = mediaObj["s"] as? JsonObject ?: return@forEach
+                val urlStr = src["u"]?.jsonPrimitive?.contentOrNull
+                    ?: src["gif"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (urlStr.isNotBlank()) {
+                    galleryUrls.add(urlStr)
+                    if (width == 0) width = src["x"]?.jsonPrimitive?.intOrNull ?: 0
+                    if (height == 0) height = src["y"]?.jsonPrimitive?.intOrNull ?: 0
+                }
+            }
+            if (galleryUrls.isNotEmpty()) {
+                fileUrl = galleryUrls.first()
+                sampleUrl = galleryUrls.first()
+                bestPreview = galleryUrls.first()
             }
         }
 
@@ -238,7 +250,7 @@ class RedditApiClient(
         if (fileUrl.isBlank()) return null
 
         val lowerFile = fileUrl.lowercase().substringBefore('?')
-        val isVideo = lowerFile.endsWith(".mp4") || lowerFile.endsWith(".webm") || lowerFile.endsWith(".mov")
+        val isVideo = lowerFile.endsWith(".mp4") || lowerFile.endsWith(".webm") || lowerFile.endsWith(".mov") || lowerFile.endsWith(".m3u8")
         if (videosOnly && !isVideo) return null
 
         val tags = buildList {
@@ -265,7 +277,8 @@ class RedditApiClient(
             score = score,
             tags = tags,
             source = if (permalink.startsWith("/")) "https://www.reddit.com$permalink" else destUrl,
-            booruSource = BooruSource.REDDIT
+            booruSource = BooruSource.REDDIT,
+            galleryUrls = galleryUrls
         )
     }
 

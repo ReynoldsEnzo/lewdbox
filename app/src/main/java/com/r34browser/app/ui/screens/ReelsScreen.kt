@@ -1,6 +1,8 @@
 package com.r34browser.app.ui.screens
 
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
@@ -84,6 +87,7 @@ import androidx.media3.ui.PlayerView
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.ui.ReelsUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import okhttp3.OkHttpClient
 
 private val REELS_SPEEDS = listOf(0.5f, 1.0f, 1.5f, 2.0f)
@@ -96,6 +100,7 @@ fun ReelsScreen(
     downloadingIds: Set<Long>,
     downloadedIds: Set<Long>,
     muteByDefault: Boolean,
+    volumeKeyEvents: Flow<Int>,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onToggleFavorite: (Post) -> Unit,
@@ -104,6 +109,14 @@ fun ReelsScreen(
     onBack: () -> Unit
 ) {
     var globalMuted by remember { mutableStateOf(muteByDefault) }
+    var isLandscapeLocked by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        onDispose {
+            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -151,6 +164,15 @@ fun ReelsScreen(
             else -> {
                 val pagerState = rememberPagerState(pageCount = { state.videos.size })
 
+                LaunchedEffect(volumeKeyEvents, state.videos.size) {
+                    volumeKeyEvents.collect { dir ->
+                        val target = (pagerState.currentPage + dir).coerceIn(0, state.videos.lastIndex)
+                        if (target != pagerState.currentPage) {
+                            pagerState.animateScrollToPage(target)
+                        }
+                    }
+                }
+
                 LaunchedEffect(pagerState.currentPage, state.videos.size) {
                     if (pagerState.currentPage >= state.videos.size - 4) {
                         onLoadMore()
@@ -194,11 +216,28 @@ fun ReelsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
             }
             Text(
-                text = "Reels Vidéos (${state.videos.size})",
+                text = "${state.title} (${state.videos.size})",
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = {
+                    isLandscapeLocked = !isLandscapeLocked
+                    (context as? Activity)?.requestedOrientation = if (isLandscapeLocked) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ScreenRotation,
+                    contentDescription = "Rotation",
+                    tint = if (isLandscapeLocked) MaterialTheme.colorScheme.primary else Color.White
+                )
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.r34browser.app.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,10 +58,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.r34browser.app.BuildConfig
 import com.r34browser.app.data.model.AccentTheme
+import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.data.prefs.SettingsRepository
@@ -91,19 +96,30 @@ fun SettingsScreen(
     onSetPrivacyScreen: (Boolean) -> Unit,
     onSetHideFromGallery: (Boolean) -> Unit,
     onSetDiscreetIcon: (Boolean) -> Unit,
+    onSetShowWebMode: (Boolean) -> Unit,
+    onSetVolumeButtonNav: (Boolean) -> Unit,
+    onSetPanicShake: (Boolean) -> Unit,
+    onSaveVaultPins: (String, String) -> Unit,
+    onCheckGithubUpdate: suspend () -> Result<AppReleaseUpdate>,
     onSetDefaultMinScore: (Int) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
     onClearCache: () -> Unit
 ) {
+    val context = LocalContext.current
     var userIdInput by remember(settings.userId) { mutableStateOf(settings.userId) }
     var apiKeyInput by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var gelUserIdInput by remember(settings.gelbooruUserId) { mutableStateOf(settings.gelbooruUserId) }
     var gelApiKeyInput by remember(settings.gelbooruApiKey) { mutableStateOf(settings.gelbooruApiKey) }
+    var realPinInput by remember(settings.customPin) { mutableStateOf(settings.customPin) }
+    var decoyPinInput by remember(settings.decoyPin) { mutableStateOf(settings.decoyPin) }
     var smartPasteInput by remember { mutableStateOf("") }
     var blacklistInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<String?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppReleaseUpdate?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -156,14 +172,16 @@ fun SettingsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Récupérer (Web)", fontSize = 12.sp)
                     }
-                    OutlinedButton(
-                        onClick = onOpenWebMode,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Mode Web", fontSize = 12.sp)
+                    if (settings.showWebMode) {
+                        OutlinedButton(
+                            onClick = onOpenWebMode,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Mode Web", fontSize = 12.sp)
+                        }
                     }
                 }
 
@@ -384,6 +402,18 @@ fun SettingsScreen(
                     checked = settings.muteVideosByDefault,
                     onCheckedChange = onSetMuteVideos
                 )
+                ToggleRow(
+                    title = "Navigation boutons Volume (+ / −)",
+                    subtitle = "Change de post, de Reel ou de page manga avec les boutons volume du Samsung",
+                    checked = settings.volumeButtonNav,
+                    onCheckedChange = onSetVolumeButtonNav
+                )
+                ToggleRow(
+                    title = "Afficher le Mode Web",
+                    subtitle = "Affiche ou masque les boutons du navigateur Web intégré dans l'application",
+                    checked = settings.showWebMode,
+                    onCheckedChange = onSetShowWebMode
+                )
             }
         }
 
@@ -465,11 +495,118 @@ fun SettingsScreen(
                     onCheckedChange = onSetDiscreetIcon
                 )
                 ToggleRow(
+                    title = "Geste Panique (Secouer le téléphone)",
+                    subtitle = "Secoue fermement ton Samsung pour verrouiller/masquer immédiatement l'application",
+                    checked = settings.panicShakeEnabled,
+                    onCheckedChange = onSetPanicShake
+                )
+                ToggleRow(
                     title = "Enregistrer l'historique",
                     subtitle = "Conserve la liste des derniers posts consultés",
                     checked = settings.recordHistory,
                     onCheckedChange = onSetRecordHistory
                 )
+
+                Text(
+                    "Coffre-fort / Double PIN (optionnel)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "Définis un code PIN principal, et optionnellement un code leurre qui ouvre une session vide en mode SFW (Safe).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = realPinInput,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) realPinInput = it },
+                        label = { Text("PIN principal") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = decoyPinInput,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
+                        label = { Text("PIN leurre (Safe)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onSaveVaultPins(realPinInput, decoyPinInput) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (realPinInput.isBlank()) "Désactiver le code PIN" else "Enregistrer les codes PIN")
+                }
+            }
+        }
+
+        // GitHub Release Auto-Updater card
+        item {
+            SettingsCard(title = "Mises à jour (GitHub)", icon = Icons.Default.SystemUpdate) {
+                Text(
+                    text = "Version installée : v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            isCheckingUpdate = true
+                            updateError = null
+                            val res = onCheckGithubUpdate()
+                            isCheckingUpdate = false
+                            res.onSuccess { info -> updateInfo = info }
+                                .onFailure { err -> updateError = err.message }
+                        }
+                    },
+                    enabled = !isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Vérification...")
+                    } else {
+                        Text("Vérifier les mises à jour sur GitHub")
+                    }
+                }
+                updateError?.let { err ->
+                    Text("Erreur : $err", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+                updateInfo?.let { info ->
+                    if (info.isNewer) {
+                        Text(
+                            text = "Nouvelle version disponible : ${info.tagName} !",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val target = info.apkDownloadUrl ?: info.htmlUrl
+                                if (target.isNotBlank()) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Télécharger ${info.tagName} (APK)")
+                        }
+                    } else {
+                        Text(
+                            text = "Tu es déjà sur la dernière version (${info.tagName}) !",
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         }
 

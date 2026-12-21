@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
+import com.r34browser.app.BuildConfig
 import com.r34browser.app.R34Application
 import com.r34browser.app.data.api.CloudflareChallengeException
 import com.r34browser.app.data.api.MissingAuthException
@@ -15,6 +16,7 @@ import com.r34browser.app.data.local.CollectionPostCrossRef
 import com.r34browser.app.data.local.DoujinProgressEntity
 import com.r34browser.app.data.local.DownloadedDoujinEntity
 import com.r34browser.app.data.local.DownloadedMediaEntity
+import com.r34browser.app.data.local.FollowedCreatorEntity
 import com.r34browser.app.data.local.SavedSearchEntity
 import com.r34browser.app.data.local.SearchHistoryEntity
 import com.r34browser.app.data.local.toFavoriteEntity
@@ -22,6 +24,7 @@ import com.r34browser.app.data.local.toPost
 import com.r34browser.app.data.local.toSummary
 import com.r34browser.app.data.local.toViewHistoryEntity
 import com.r34browser.app.data.model.AccentTheme
+import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.DoujinLanguage
@@ -33,6 +36,7 @@ import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
+import com.r34browser.app.data.model.PostNote
 import com.r34browser.app.data.model.ReadingMode
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.model.TagCategory
@@ -75,6 +79,8 @@ data class ExploreUiState(
 
 data class ReelsUiState(
     val videos: List<Post> = emptyList(),
+    val title: String = "Reels Vidéos",
+    val isCustomPlaylist: Boolean = false,
     val currentPage: Int = 0,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -153,6 +159,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _commentsMap = MutableStateFlow<Map<Long, List<PostComment>>>(emptyMap())
     val commentsMap: StateFlow<Map<Long, List<PostComment>>> = _commentsMap.asStateFlow()
 
+    private val _notesMap = MutableStateFlow<Map<Long, List<PostNote>>>(emptyMap())
+    val notesMap: StateFlow<Map<Long, List<PostNote>>> = _notesMap.asStateFlow()
+
+    private val _isDecoySafeMode = MutableStateFlow(false)
+    val isDecoySafeMode: StateFlow<Boolean> = _isDecoySafeMode.asStateFlow()
+
+    private val _volumeKeyEvents = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val volumeKeyEvents = _volumeKeyEvents.asSharedFlow()
+
     private val _loadingCommentsPostId = MutableStateFlow<Long?>(null)
     val loadingCommentsPostId: StateFlow<Long?> = _loadingCommentsPostId.asStateFlow()
 
@@ -224,6 +239,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.associate { it.uniqueKey to (it.lastPage to it.totalPages) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    val followedCreators: StateFlow<List<FollowedCreatorEntity>> = dao.observeFollowedCreators()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private var autocompleteJob: Job? = null
     private var fetchJob: Job? = null
     private var doujinFetchJob: Job? = null
@@ -243,6 +261,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildEffectiveTags(state: ExploreUiState, currentSettings: AppSettings): String {
         val parts = mutableListOf<String>()
         parts.addAll(state.queryTags.filter { it.isNotBlank() })
+
+        // Decoy vault safe mode forces SFW rating
+        if (_isDecoySafeMode.value && parts.none { it.startsWith("rating:", ignoreCase = true) }) {
+            parts.add("rating:safe")
+        }
 
         // Danbooru anonymous only allows max 2 tags, so don't append blacklist/extra modifiers when on Danbooru
         if (currentSettings.activeBooru == BooruSource.DANBOORU) {
@@ -432,7 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadReels(reset: Boolean = false) {
         val current = _reelsState.value
-        if (!reset && (current.isLoading || current.isLoadingMore || current.endReached)) return
+        if (!reset && (current.isCustomPlaylist || current.isLoading || current.isLoadingMore || current.endReached)) return
 
         reelsFetchJob?.cancel()
         reelsFetchJob = viewModelScope.launch {
@@ -440,6 +463,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val s = settings.value
             _reelsState.update {
                 it.copy(
+                    title = "Reels ${s.activeBooru.shortLabel}",
+                    isCustomPlaylist = false,
                     isLoading = reset,
                     isLoadingMore = !reset,
                     errorMessage = null
@@ -506,7 +531,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ==================== MULTI-SOURCE DOUJINSHI / MANGAS ====================
+    fun openReelsPlaylist(posts: List<Post>, title: String): Boolean {
+        val videos = posts.filter { it.mediaType == MediaType.VIDEO }
+        if (videos.isEmpty()) {
+            _snackbarEvents.tryEmit("Aucune vidéo dans cette liste")
+            return false
+        }
+        reelsFetchJob?.cancel()
+        _reelsState.value = ReelsUiState(
+            videos = videos,
+            title = title,
+            isCustomPlaylist = true,
+            endReached = true
+        )
+        return true
+    }
+
+    // ==================== FOR YOU & FOLLOWING (100% LOCAL) ====================
+
+    fun loadForYouRecommendations() {
+        val favs = favorites.value
+        if (favs.isEmpty()) {
+            _snackbarEvents.tryEmit("Ajoute quelques favoris d'abord pour générer ton flux « Pour toi » !")
+            return
+        }
+        val stopWords = setOf(
+            "1girl", "1boy", "solo", "highres", "absurdres", "sound", "video", "animated",
+            "mp4", "webm", "explicit", "nsfw", "nude", "female", "male", "long_hair", "breasts",
+            "ass", "big_breasts", "looking_at_viewer", "blush", "open_mouth", "english_text"
+        )
+        val tagFreq = mutableMapOf<String, Int>()
+        favs.forEach { post ->
+            post.tags.forEach { tag ->
+                val lower = tag.lowercase()
+                if (lower.length >= 3 && !stopWords.contains(lower) && !lower.startsWith("r/")) {
+                    tagFreq[lower] = (tagFreq[lower] ?: 0) + 1
+                }
+            }
+        }
+        val topTags = tagFreq.entries.sortedByDescending { it.value }.take(6).map { it.key }
+        if (topTags.isEmpty()) {
+            _snackbarEvents.tryEmit("Pas assez de tags variés dans tes favoris.")
+            return
+        }
+        val chosen = topTags.shuffled().first()
+        _snackbarEvents.tryEmit("Pour toi : découverte autour de « $chosen »")
+        applySearchTags(listOf(chosen))
+    }
+
+    fun toggleFollowCreator(source: BooruSource, query: String, label: String) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return
+        val key = "${source.name}:${cleanQuery.lowercase()}"
+        viewModelScope.launch {
+            val exists = followedCreators.value.any { it.uniqueKey == key }
+            if (exists) {
+                dao.deleteFollowedCreator(key)
+                _snackbarEvents.tryEmit("Ne suit plus « $label »")
+            } else {
+                dao.upsertFollowedCreator(
+                    FollowedCreatorEntity(
+                        uniqueKey = key,
+                        source = source.name,
+                        query = cleanQuery,
+                        label = label.ifBlank { cleanQuery }
+                    )
+                )
+                _snackbarEvents.tryEmit("Suivi ajouté : « $label »")
+            }
+        }
+    }
+
+    fun openFollowedCreator(creator: FollowedCreatorEntity) {
+        val src = BooruSource.fromName(creator.source)
+        viewModelScope.launch {
+            settingsRepo.setActiveBooru(src)
+            if (src == BooruSource.REDDIT) {
+                settingsRepo.setActiveSubreddit(creator.query)
+                delay(60)
+                _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+                loadPosts(reset = true)
+            } else {
+                delay(60)
+                applySearchTags(creator.query.split(Regex("\\s+")).filter { it.isNotBlank() })
+            }
+        }
+    }
+
+    fun deleteFollowedCreator(key: String) = viewModelScope.launch {
+        dao.deleteFollowedCreator(key)
+    }
+
+    fun emitVolumeKey(direction: Int) {
+        _volumeKeyEvents.tryEmit(direction)
+    }
+
+    fun setDecoySafeMode(enabled: Boolean) {
+        _isDecoySafeMode.value = enabled
+        if (enabled) {
+            loadPosts(reset = true)
+        }
+    }
+
+    suspend fun checkForGithubUpdate(): Result<AppReleaseUpdate> {
+        return api.checkGithubReleaseUpdate(BuildConfig.VERSION_NAME)
+    }
 
     fun loadDoujins(reset: Boolean = false, isPullToRefresh: Boolean = false, customQuery: String? = null) {
         val current = _doujinState.value
@@ -805,6 +934,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (post.booruSource == BooruSource.RULE34) {
             loadCommentsForPost(post.id)
             loadTagCategoriesForPost(post)
+        } else if (post.booruSource == BooruSource.DANBOORU) {
+            loadDanbooruNotes(post.id)
+        }
+    }
+
+    private fun loadDanbooruNotes(postId: Long) {
+        if (_notesMap.value.containsKey(postId)) return
+        viewModelScope.launch {
+            val notes = api.fetchDanbooruNotes(postId)
+            _notesMap.update { it + (postId to notes) }
         }
     }
 
@@ -1109,6 +1248,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setBiometricLock(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBiometricLock(enabled) }
     fun setPrivacyScreen(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPrivacyScreen(enabled) }
     fun setHideFromGallery(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideFromGallery(enabled) }
+    fun setShowWebMode(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowWebMode(enabled) }
+    fun setVolumeButtonNav(enabled: Boolean) = viewModelScope.launch { settingsRepo.setVolumeButtonNav(enabled) }
+    fun setPanicShakeEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPanicShakeEnabled(enabled) }
+    fun setVaultPins(realPin: String, decoyPin: String) = viewModelScope.launch {
+        settingsRepo.setVaultPins(realPin, decoyPin)
+        _snackbarEvents.tryEmit(
+            if (realPin.isBlank()) "Code PIN désactivé" else "Codes PIN enregistrés"
+        )
+    }
     fun setAccentTheme(theme: AccentTheme) = viewModelScope.launch { settingsRepo.setAccentTheme(theme) }
     fun setPureAmoledBlack(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPureAmoledBlack(enabled) }
 

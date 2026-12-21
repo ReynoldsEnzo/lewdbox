@@ -99,6 +99,7 @@ import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.data.model.DownloadTaskProgress
 import com.r34browser.app.data.model.ReadingMode
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -113,6 +114,7 @@ fun DoujinReaderScreen(
     isFavorite: Boolean,
     isDownloaded: Boolean,
     activeDownload: DownloadTaskProgress?,
+    volumeKeyEvents: Flow<Int>,
     onResolvePageUrl: suspend (String) -> String,
     onSetReadingMode: (ReadingMode) -> Unit,
     onPageChanged: (Int, Int) -> Unit,
@@ -205,6 +207,13 @@ fun DoujinReaderScreen(
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitial)
                     val firstVisible by remember { derivedStateOf { listState.firstVisibleItemIndex } }
 
+                    LaunchedEffect(volumeKeyEvents, pages.size) {
+                        volumeKeyEvents.collect { dir ->
+                            val target = (listState.firstVisibleItemIndex + dir).coerceIn(0, pages.lastIndex)
+                            listState.animateScrollToItem(target)
+                        }
+                    }
+
                     LaunchedEffect(firstVisible) {
                         currentPageIdx = firstVisible
                         onPageChanged(firstVisible, pages.size)
@@ -268,6 +277,15 @@ fun DoujinReaderScreen(
                         pageCount = { pages.size }
                     )
                     var isZoomed by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(volumeKeyEvents, pages.size) {
+                        volumeKeyEvents.collect { dir ->
+                            val target = (pagerState.currentPage + dir).coerceIn(0, pages.lastIndex)
+                            if (target != pagerState.currentPage) {
+                                pagerState.animateScrollToPage(target)
+                            }
+                        }
+                    }
 
                     LaunchedEffect(pagerState.currentPage) {
                         isZoomed = false

@@ -38,9 +38,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -100,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.r34browser.app.data.local.FollowedCreatorEntity
 import com.r34browser.app.data.local.SavedSearchEntity
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.LayoutMode
@@ -117,6 +122,7 @@ fun ExploreScreen(
     state: ExploreUiState,
     settings: AppSettings,
     savedSearches: List<SavedSearchEntity>,
+    followedCreators: List<FollowedCreatorEntity>,
     favoriteIds: Set<Long>,
     downloadingIds: Set<Long>,
     downloadedIds: Set<Long>,
@@ -125,6 +131,9 @@ fun ExploreScreen(
     onSelectSubreddit: (String) -> Unit,
     onAddSubreddit: (String) -> Unit,
     onRemoveSubreddit: (String) -> Unit,
+    onOpenForYou: () -> Unit,
+    onOpenFollowedCreator: (FollowedCreatorEntity) -> Unit,
+    onDeleteFollowedCreator: (String) -> Unit,
     onOpenReels: () -> Unit,
     onOpenSearch: () -> Unit,
     onApplyQuickQuery: (String) -> Unit,
@@ -144,10 +153,61 @@ fun ExploreScreen(
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
+    var showFollowedDialog by remember { mutableStateOf(false) }
     var newSubInput by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
+
+    if (showFollowedDialog) {
+        AlertDialog(
+            onDismissRequest = { showFollowedDialog = false },
+            title = { Text("Mes suivis (${followedCreators.size})") },
+            text = {
+                if (followedCreators.isEmpty()) {
+                    Text(
+                        "Tu ne suis encore aucun artiste ou tag. Ouvre un post → Tags → touche un tag → « Suivre ».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        followedCreators.forEach { creator ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        showFollowedDialog = false
+                                        onOpenFollowedCreator(creator)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(creator.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(
+                                        BooruSource.fromName(creator.source).label,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteFollowedCreator(creator.uniqueKey) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Ne plus suivre", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFollowedDialog = false }) { Text("Fermer") }
+            }
+        )
+    }
 
     if (showAddSubDialog) {
         AlertDialog(
@@ -468,6 +528,34 @@ fun ExploreScreen(
                     )
                 }
                 item {
+                    AssistChip(
+                        onClick = onOpenForYou,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = { Text("Pour toi", fontSize = 12.sp) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = { showFollowedDialog = true },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = { Text("Suivis (${followedCreators.size})", fontSize = 12.sp) }
+                    )
+                }
+                item {
                     FilterChip(
                         selected = true,
                         onClick = { showSortMenu = true },
@@ -508,6 +596,7 @@ fun ExploreScreen(
                 state.needsApiAuth -> {
                     ApiSetupPromptCard(
                         message = state.errorMessage,
+                        showWebMode = settings.showWebMode,
                         onOpenApiSetup = onOpenApiSetup,
                         onOpenWebMode = onOpenWebMode,
                         onRetry = onRefresh
@@ -556,10 +645,12 @@ fun ExploreScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("Réessayer")
                                     }
-                                    OutlinedButton(onClick = onOpenWebMode) {
-                                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Mode Web")
+                                    if (settings.showWebMode) {
+                                        OutlinedButton(onClick = onOpenWebMode) {
+                                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Mode Web")
+                                        }
                                     }
                                 }
                             }
@@ -820,8 +911,8 @@ fun PostGridCard(
                 )
         )
 
-        // Top-right media type + sound badge
-        if (post.mediaType != MediaType.IMAGE || post.hasSound) {
+        // Top-right media type + sound + gallery badge
+        if (post.mediaType != MediaType.IMAGE || post.hasSound || post.galleryUrls.size > 1) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -834,7 +925,15 @@ fun PostGridCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    if (post.mediaType == MediaType.VIDEO) {
+                    if (post.galleryUrls.size > 1) {
+                        Icon(
+                            imageVector = Icons.Default.Collections,
+                            contentDescription = "Galerie",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text("${post.galleryUrls.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    } else if (post.mediaType == MediaType.VIDEO) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Vidéo",
@@ -1114,6 +1213,7 @@ private fun PostsVerticalFeed(
 @Composable
 private fun ApiSetupPromptCard(
     message: String?,
+    showWebMode: Boolean,
     onOpenApiSetup: () -> Unit,
     onOpenWebMode: () -> Unit,
     onRetry: () -> Unit
@@ -1188,14 +1288,16 @@ private fun ApiSetupPromptCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onOpenWebMode,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Mode Web", maxLines = 1)
+                    if (showWebMode) {
+                        OutlinedButton(
+                            onClick = onOpenWebMode,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Mode Web", maxLines = 1)
+                        }
                     }
                     OutlinedButton(
                         onClick = onRetry,

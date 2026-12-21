@@ -1,6 +1,12 @@
 package com.r34browser.app
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,23 +18,31 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -43,6 +57,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -63,6 +79,7 @@ import com.r34browser.app.ui.screens.SettingsScreen
 import com.r34browser.app.ui.screens.ViewerScreen
 import com.r34browser.app.ui.screens.WebModeScreen
 import com.r34browser.app.ui.theme.R34BrowserTheme
+import kotlin.math.sqrt
 
 private object Routes {
     const val EXPLORE = "explore"
@@ -79,15 +96,21 @@ private object Routes {
     const val CLOUDFLARE_WEB = "cloudflare_web"
 }
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private val viewModel: MainViewModel by viewModels()
     private var isUnlocked by mutableStateOf(false)
     private var hasPromptedBiometric = false
+    private var activeRouteName: String = Routes.EXPLORE
+
+    private var sensorManager: SensorManager? = null
+    private var lastShakeTimestampMs: Long = 0L
+    private var shakeCount: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         setContent {
             val settings by viewModel.settings.collectAsState()
@@ -103,22 +126,100 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                LaunchedEffect(settings.biometricLock) {
-                    if (!settings.biometricLock) {
+                LaunchedEffect(settings.hasAnyLock, settings.biometricLock) {
+                    if (!settings.hasAnyLock) {
                         isUnlocked = true
-                    } else if (!isUnlocked && !hasPromptedBiometric) {
+                        viewModel.setDecoySafeMode(false)
+                    } else if (!isUnlocked && settings.biometricLock && settings.customPin.isBlank() && !hasPromptedBiometric) {
                         hasPromptedBiometric = true
                         triggerBiometricAuth()
                     }
                 }
 
-                if (settings.biometricLock && !isUnlocked) {
-                    BiometricLockGate(onUnlockClick = { triggerBiometricAuth() })
+                if (settings.hasAnyLock && !isUnlocked) {
+                    VaultLockGate(
+                        hasPin = settings.customPin.isNotBlank(),
+                        hasBiometric = settings.biometricLock,
+                        onSubmitPin = { entered ->
+                            when {
+                                entered == settings.customPin -> {
+                                    viewModel.setDecoySafeMode(false)
+                                    isUnlocked = true
+                                    true
+                                }
+                                settings.decoyPin.isNotBlank() && entered == settings.decoyPin -> {
+                                    viewModel.setDecoySafeMode(true)
+                                    isUnlocked = true
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                        onBiometricClick = { triggerBiometricAuth() }
+                    )
                 } else {
-                    R34BrowserRoot(viewModel = viewModel)
+                    R34BrowserRoot(
+                        viewModel = viewModel,
+                        onRouteChanged = { activeRouteName = it }
+                    )
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (accel != null) {
+            sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager?.unregisterListener(this)
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null || !viewModel.settings.value.panicShakeEnabled) return
+        val gx = event.values[0] / SensorManager.GRAVITY_EARTH
+        val gy = event.values[1] / SensorManager.GRAVITY_EARTH
+        val gz = event.values[2] / SensorManager.GRAVITY_EARTH
+        val gForce = sqrt((gx * gx + gy * gy + gz * gz).toDouble())
+        if (gForce > 2.75) {
+            val now = System.currentTimeMillis()
+            if (now - lastShakeTimestampMs < 650L) {
+                shakeCount++
+            } else {
+                shakeCount = 1
+            }
+            lastShakeTimestampMs = now
+            if (shakeCount >= 2) {
+                shakeCount = 0
+                if (viewModel.settings.value.hasAnyLock) {
+                    isUnlocked = false
+                }
+                moveTaskToBack(true)
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val navEnabled = viewModel.settings.value.volumeButtonNav
+        val onMediaScreen = activeRouteName in setOf(Routes.VIEWER, Routes.REELS, Routes.DOUJIN_READER)
+        if (navEnabled && onMediaScreen) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                viewModel.emitVolumeKey(+1)
+                return true
+            }
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                viewModel.emitVolumeKey(-1)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun triggerBiometricAuth() {
@@ -127,6 +228,7 @@ class MainActivity : AppCompatActivity() {
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            viewModel.setDecoySafeMode(false)
             isUnlocked = true
             return
         }
@@ -137,12 +239,13 @@ class MainActivity : AppCompatActivity() {
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    viewModel.setDecoySafeMode(false)
                     isUnlocked = true
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Déverrouiller R34 Browser")
+            .setTitle("Déverrouiller")
             .setSubtitle("Utilise ton empreinte digitale ou ton code")
             .setAllowedAuthenticators(authenticators)
             .build()
@@ -151,7 +254,15 @@ class MainActivity : AppCompatActivity() {
 }
 
 @Composable
-private fun BiometricLockGate(onUnlockClick: () -> Unit) {
+private fun VaultLockGate(
+    hasPin: Boolean,
+    hasBiometric: Boolean,
+    onSubmitPin: (String) -> Boolean,
+    onBiometricClick: () -> Unit
+) {
+    var pinInput by remember { mutableStateOf("") }
+    var wrongPin by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -161,30 +272,72 @@ private fun BiometricLockGate(onUnlockClick: () -> Unit) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(24.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Fingerprint,
+                imageVector = if (hasPin) Icons.Default.Lock else Icons.Default.Fingerprint,
                 contentDescription = "Verrouillé",
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(64.dp)
+                modifier = Modifier.size(62.dp)
             )
             Text("Application verrouillée", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "Authentifie-toi pour accéder à R34 Browser.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Button(onClick = onUnlockClick) {
-                Text("Déverrouiller")
+
+            if (hasPin) {
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = {
+                        if (it.length <= 8 && it.all(Char::isDigit)) {
+                            pinInput = it
+                            wrongPin = false
+                        }
+                    },
+                    label = { Text("Code PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    isError = wrongPin,
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(0.75f)
+                )
+                if (wrongPin) {
+                    Text("Code PIN incorrect", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+                Button(
+                    onClick = {
+                        if (!onSubmitPin(pinInput)) {
+                            wrongPin = true
+                            pinInput = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(0.75f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Déverrouiller")
+                }
+            }
+
+            if (hasBiometric) {
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = onBiometricClick,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Empreinte digitale Samsung")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun R34BrowserRoot(viewModel: MainViewModel) {
+private fun R34BrowserRoot(
+    viewModel: MainViewModel,
+    onRouteChanged: (String) -> Unit
+) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -194,16 +347,19 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
     val doujinReaderState by viewModel.doujinReaderState.collectAsState()
     val cloudflareWebUrl by viewModel.cloudflareWebUrl.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val isDecoySafeMode by viewModel.isDecoySafeMode.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val collections by viewModel.collections.collectAsState()
     val savedSearches by viewModel.savedSearches.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
     val viewHistory by viewModel.viewHistory.collectAsState()
+    val followedCreators by viewModel.followedCreators.collectAsState()
     val suggestions by viewModel.autocomplete.collectAsState()
     val isLoadingSuggestions by viewModel.isLoadingAutocomplete.collectAsState()
     val viewerContext by viewModel.viewerContext.collectAsState()
     val commentsMap by viewModel.commentsMap.collectAsState()
+    val notesMap by viewModel.notesMap.collectAsState()
     val tagCategoryCache by viewModel.tagCategoryCache.collectAsState()
     val loadingCommentsPostId by viewModel.loadingCommentsPostId.collectAsState()
     val downloadingIds by viewModel.downloadingPostIds.collectAsState()
@@ -226,7 +382,11 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
+    val currentRoute = navBackStackEntry?.destination?.route ?: Routes.EXPLORE
+    LaunchedEffect(currentRoute) {
+        onRouteChanged(currentRoute)
+    }
+
     val showBottomBar = currentRoute in setOf(
         Routes.EXPLORE,
         Routes.DOUJINS,
@@ -329,15 +489,19 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                 ExploreScreen(
                     state = exploreState,
                     settings = settings,
-                    savedSearches = savedSearches,
-                    favoriteIds = favoriteIds,
+                    savedSearches = if (isDecoySafeMode) emptyList() else savedSearches,
+                    followedCreators = if (isDecoySafeMode) emptyList() else followedCreators,
+                    favoriteIds = if (isDecoySafeMode) emptySet() else favoriteIds,
                     downloadingIds = downloadingIds,
-                    downloadedIds = downloadedIds,
+                    downloadedIds = if (isDecoySafeMode) emptySet() else downloadedIds,
                     scrollToTopTrigger = exploreScrollToTopTrigger,
                     onSelectBooru = { viewModel.setActiveBooru(it) },
                     onSelectSubreddit = { viewModel.selectSubreddit(it) },
                     onAddSubreddit = { viewModel.addSavedSubreddit(it) },
                     onRemoveSubreddit = { viewModel.removeSavedSubreddit(it) },
+                    onOpenForYou = { viewModel.loadForYouRecommendations() },
+                    onOpenFollowedCreator = { viewModel.openFollowedCreator(it) },
+                    onDeleteFollowedCreator = { viewModel.deleteFollowedCreator(it) },
                     onOpenReels = {
                         viewModel.loadReels(reset = true)
                         navController.navigate(Routes.REELS)
@@ -378,9 +542,9 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     state = doujinState,
                     activeSource = settings.activeDoujinSource,
                     activeLanguage = settings.doujinLanguage,
-                    favoriteKeys = doujinFavoriteKeys,
-                    downloadedKeys = downloadedDoujinKeys,
-                    progressMap = doujinProgressMap,
+                    favoriteKeys = if (isDecoySafeMode) emptySet() else doujinFavoriteKeys,
+                    downloadedKeys = if (isDecoySafeMode) emptySet() else downloadedDoujinKeys,
+                    progressMap = if (isDecoySafeMode) emptyMap() else doujinProgressMap,
                     onSourceChange = { viewModel.setActiveDoujinSource(it) },
                     onLanguageChange = { viewModel.setDoujinLanguage(it) },
                     onSearchSubmit = { viewModel.loadDoujins(reset = true, customQuery = it) },
@@ -410,6 +574,7 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     isFavorite = activeKey != null && doujinFavoriteKeys.contains(activeKey),
                     isDownloaded = activeKey != null && downloadedDoujinKeys.contains(activeKey),
                     activeDownload = activeDl,
+                    volumeKeyEvents = viewModel.volumeKeyEvents,
                     onResolvePageUrl = { viewModel.resolveDoujinPageUrl(it) },
                     onSetReadingMode = { viewModel.setReadingMode(it) },
                     onPageChanged = { page, total ->
@@ -434,10 +599,11 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                 ReelsScreen(
                     state = reelsState,
                     okHttpClient = viewModel.okHttpClient,
-                    favoriteIds = favoriteIds,
+                    favoriteIds = if (isDecoySafeMode) emptySet() else favoriteIds,
                     downloadingIds = downloadingIds,
-                    downloadedIds = downloadedIds,
+                    downloadedIds = if (isDecoySafeMode) emptySet() else downloadedIds,
                     muteByDefault = settings.muteVideosByDefault,
+                    volumeKeyEvents = viewModel.volumeKeyEvents,
                     onLoadMore = { viewModel.loadReels(reset = false) },
                     onRefresh = { viewModel.loadReels(reset = true) },
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
@@ -455,8 +621,8 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     initialTags = exploreState.queryTags,
                     suggestions = suggestions,
                     isLoadingSuggestions = isLoadingSuggestions,
-                    savedSearches = savedSearches,
-                    searchHistory = searchHistory,
+                    savedSearches = if (isDecoySafeMode) emptyList() else savedSearches,
+                    searchHistory = if (isDecoySafeMode) emptyList() else searchHistory,
                     onQueryInputChange = { viewModel.requestAutocomplete(it) },
                     onExecuteSearch = { tags ->
                         viewModel.clearAutocomplete()
@@ -476,14 +642,14 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
 
             composable(Routes.LIBRARY) {
                 LibraryScreen(
-                    favorites = favorites,
-                    favoriteIds = favoriteIds,
-                    downloadedIds = downloadedIds,
-                    doujinFavorites = doujinFavorites,
-                    downloadedDoujinKeys = downloadedDoujinKeys,
-                    doujinProgressMap = doujinProgressMap,
-                    collections = collections,
-                    viewHistory = viewHistory,
+                    favorites = if (isDecoySafeMode) emptyList() else favorites,
+                    favoriteIds = if (isDecoySafeMode) emptySet() else favoriteIds,
+                    downloadedIds = if (isDecoySafeMode) emptySet() else downloadedIds,
+                    doujinFavorites = if (isDecoySafeMode) emptyList() else doujinFavorites,
+                    downloadedDoujinKeys = if (isDecoySafeMode) emptySet() else downloadedDoujinKeys,
+                    doujinProgressMap = if (isDecoySafeMode) emptyMap() else doujinProgressMap,
+                    collections = if (isDecoySafeMode) emptyList() else collections,
+                    viewHistory = if (isDecoySafeMode) emptyList() else viewHistory,
                     gridColumns = settings.gridColumns,
                     isImportingFavorites = isImportingFavorites,
                     observeCollectionPosts = { viewModel.observePostsInCollection(it) },
@@ -498,6 +664,11 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     onCreateCollection = { viewModel.createCollection(it) },
                     onDeleteCollection = { viewModel.deleteCollection(it) },
                     onDownloadCollection = { viewModel.downloadMultiplePosts(it) },
+                    onPlayVideosAsReels = { posts, title ->
+                        if (viewModel.openReelsPlaylist(posts, title)) {
+                            navController.navigate(Routes.REELS)
+                        }
+                    },
                     onImportAccountFavorites = { viewModel.importRule34AccountFavorites() },
                     onClearHistory = { viewModel.clearViewHistory() }
                 )
@@ -505,8 +676,8 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
 
             composable(Routes.DOWNLOADS) {
                 DownloadsScreen(
-                    downloadedMedia = downloadedMedia,
-                    downloadedDoujins = downloadedDoujins,
+                    downloadedMedia = if (isDecoySafeMode) emptyList() else downloadedMedia,
+                    downloadedDoujins = if (isDecoySafeMode) emptyList() else downloadedDoujins,
                     activeTasks = activeDownloadTasks,
                     gridColumns = settings.gridColumns,
                     onRefreshScan = { viewModel.syncExistingDownloads() },
@@ -582,6 +753,11 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     onSetPrivacyScreen = { viewModel.setPrivacyScreen(it) },
                     onSetHideFromGallery = { viewModel.setHideFromGallery(it) },
                     onSetDiscreetIcon = { viewModel.setDiscreetIcon(it) },
+                    onSetShowWebMode = { viewModel.setShowWebMode(it) },
+                    onSetVolumeButtonNav = { viewModel.setVolumeButtonNav(it) },
+                    onSetPanicShake = { viewModel.setPanicShakeEnabled(it) },
+                    onSaveVaultPins = { real, decoy -> viewModel.setVaultPins(real, decoy) },
+                    onCheckGithubUpdate = { viewModel.checkForGithubUpdate() },
                     onSetDefaultMinScore = { viewModel.setDefaultMinScore(it) },
                     onExportBackup = { viewModel.exportBackupToUri(it) },
                     onImportBackup = { viewModel.importBackupFromUri(it) },
@@ -594,13 +770,15 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     viewerContext = viewerContext,
                     settings = settings,
                     okHttpClient = viewModel.okHttpClient,
-                    favoriteIds = favoriteIds,
+                    favoriteIds = if (isDecoySafeMode) emptySet() else favoriteIds,
                     downloadingIds = downloadingIds,
-                    downloadedIds = downloadedIds,
-                    collections = collections,
+                    downloadedIds = if (isDecoySafeMode) emptySet() else downloadedIds,
+                    collections = if (isDecoySafeMode) emptyList() else collections,
                     commentsMap = commentsMap,
+                    notesMap = notesMap,
                     tagCategoryCache = tagCategoryCache,
                     loadingCommentsPostId = loadingCommentsPostId,
+                    volumeKeyEvents = viewModel.volumeKeyEvents,
                     observeCollectionIdsForPost = { viewModel.observeCollectionIdsForPost(it) },
                     onPageChanged = { post -> viewModel.recordPostView(post) },
                     onRequestMorePosts = { viewModel.loadPosts(reset = false) },
@@ -621,6 +799,7 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                         viewModel.addTagToCurrentSearch(tag)
                         navController.popBackStack(Routes.EXPLORE, inclusive = false)
                     },
+                    onFollowCreator = { src, query, label -> viewModel.toggleFollowCreator(src, query, label) },
                     onBlacklistTag = { tag -> viewModel.addBlacklistTag(tag) },
                     onShowMessage = { viewModel.showMessage(it) },
                     onBack = { navController.popBackStack() }

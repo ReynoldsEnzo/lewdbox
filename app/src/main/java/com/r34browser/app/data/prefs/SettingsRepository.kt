@@ -54,12 +54,20 @@ data class AppSettings(
     val privacyScreen: Boolean = false,
     val hideFromGallery: Boolean = false,
     val discreetIcon: Boolean = false,
+    val showWebMode: Boolean = false,
+    val volumeButtonNav: Boolean = true,
+    val panicShakeEnabled: Boolean = false,
+    val customPin: String = "",
+    val decoyPin: String = "",
     val accentTheme: AccentTheme = AccentTheme.MINT,
     val pureAmoledBlack: Boolean = false,
     val defaultMinScore: Int = 0
 ) {
     val hasApiCredentials: Boolean
         get() = userId.isNotBlank() && apiKey.isNotBlank()
+
+    val hasAnyLock: Boolean
+        get() = biometricLock || customPin.isNotBlank()
 }
 
 class SettingsRepository(private val context: Context) {
@@ -85,6 +93,11 @@ class SettingsRepository(private val context: Context) {
         val PRIVACY_SCREEN = booleanPreferencesKey("privacy_screen")
         val HIDE_FROM_GALLERY = booleanPreferencesKey("hide_from_gallery")
         val DISCREET_ICON = booleanPreferencesKey("discreet_icon")
+        val SHOW_WEB_MODE = booleanPreferencesKey("show_web_mode")
+        val VOLUME_BUTTON_NAV = booleanPreferencesKey("volume_button_nav")
+        val PANIC_SHAKE = booleanPreferencesKey("panic_shake")
+        val CUSTOM_PIN = stringPreferencesKey("custom_pin")
+        val DECOY_PIN = stringPreferencesKey("decoy_pin")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val PURE_AMOLED = booleanPreferencesKey("pure_amoled")
         val DEFAULT_MIN_SCORE = intPreferencesKey("default_min_score")
@@ -139,6 +152,11 @@ class SettingsRepository(private val context: Context) {
             privacyScreen = prefs[Keys.PRIVACY_SCREEN] ?: false,
             hideFromGallery = prefs[Keys.HIDE_FROM_GALLERY] ?: false,
             discreetIcon = prefs[Keys.DISCREET_ICON] ?: false,
+            showWebMode = prefs[Keys.SHOW_WEB_MODE] ?: false,
+            volumeButtonNav = prefs[Keys.VOLUME_BUTTON_NAV] ?: true,
+            panicShakeEnabled = prefs[Keys.PANIC_SHAKE] ?: false,
+            customPin = prefs[Keys.CUSTOM_PIN].orEmpty(),
+            decoyPin = prefs[Keys.DECOY_PIN].orEmpty(),
             accentTheme = accentTheme,
             pureAmoledBlack = prefs[Keys.PURE_AMOLED] ?: false,
             defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0
@@ -279,6 +297,25 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDiscreetIcon(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DISCREET_ICON] = enabled }
+    }
+
+    suspend fun setShowWebMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_WEB_MODE] = enabled }
+    }
+
+    suspend fun setVolumeButtonNav(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOLUME_BUTTON_NAV] = enabled }
+    }
+
+    suspend fun setPanicShakeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PANIC_SHAKE] = enabled }
+    }
+
+    suspend fun setVaultPins(realPin: String, decoyPin: String) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_PIN] = realPin.trim()
+            it[Keys.DECOY_PIN] = decoyPin.trim()
+        }
     }
 
     suspend fun setAccentTheme(theme: AccentTheme) {

@@ -3,6 +3,7 @@ package com.r34browser.app.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.view.WindowManager
@@ -60,9 +61,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
@@ -141,9 +144,11 @@ import coil.size.Precision
 import coil.size.Scale
 import coil.size.Size
 import com.r34browser.app.data.local.CollectionEntity
+import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
+import com.r34browser.app.data.model.PostNote
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.ui.ViewerContext
@@ -176,8 +181,10 @@ fun ViewerScreen(
     downloadedIds: Set<Long>,
     collections: List<CollectionEntity>,
     commentsMap: Map<Long, List<PostComment>>,
+    notesMap: Map<Long, List<PostNote>>,
     tagCategoryCache: Map<String, TagCategory>,
     loadingCommentsPostId: Long?,
+    volumeKeyEvents: Flow<Int>,
     observeCollectionIdsForPost: (Long) -> Flow<Set<Long>>,
     onPageChanged: (Post) -> Unit,
     onRequestMorePosts: () -> Unit,
@@ -190,6 +197,7 @@ fun ViewerScreen(
     onLoadPostDetails: (Post) -> Unit,
     onSearchTag: (String) -> Unit,
     onAddTagToSearch: (String) -> Unit,
+    onFollowCreator: (BooruSource, String, String) -> Unit,
     onBlacklistTag: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
@@ -215,12 +223,31 @@ fun ViewerScreen(
     var dismissProgress by remember { mutableFloatStateOf(0f) }
     var slideshowIdx by remember { mutableIntStateOf(0) } // 0 = off
     var comicModeOverrides by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
+    var isLandscapeLocked by remember { mutableStateOf(false) }
+    var galleryPageIndex by remember { mutableIntStateOf(0) }
 
     val slideshowIntervalSec = SLIDESHOW_SECONDS[slideshowIdx]
     val currentPost = posts.getOrNull(pagerState.currentPage) ?: posts.first()
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    // Reset orientation on exit
+    DisposableEffect(Unit) {
+        onDispose {
+            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Volume buttons navigate posts when enabled
+    LaunchedEffect(volumeKeyEvents, posts.size) {
+        volumeKeyEvents.collect { dir ->
+            val target = (pagerState.currentPage + dir).coerceIn(0, posts.lastIndex)
+            if (target != pagerState.currentPage) {
+                pagerState.animateScrollToPage(target)
+            }
+        }
+    }
 
     // True AMOLED immersive fullscreen toggling
     DisposableEffect(showOverlay) {
@@ -250,6 +277,7 @@ fun ViewerScreen(
     LaunchedEffect(pagerState.currentPage, posts.size, forceHd) {
         isCurrentPageZoomed = false
         dismissProgress = 0f
+        galleryPageIndex = 0
         val post = posts.getOrNull(pagerState.currentPage)
         if (post != null) {
             onPageChanged(post)
@@ -340,8 +368,12 @@ fun ViewerScreen(
                 }
 
                 else -> {
+                    val activePost = if (isActivePage && post.galleryUrls.size > 1) {
+                        val gUrl = post.galleryUrls[galleryPageIndex.coerceIn(0, post.galleryUrls.lastIndex)]
+                        post.copy(fileUrl = gUrl, sampleUrl = gUrl, previewUrl = gUrl)
+                    } else post
                     ZoomableImagePage(
-                        post = post,
+                        post = activePost,
                         forceHd = forceHd,
                         onZoomChanged = { zoomed ->
                             if (isActivePage) isCurrentPageZoomed = zoomed
@@ -402,6 +434,24 @@ fun ViewerScreen(
                         },
                         color = Color.White.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                // Quick Landscape / Portrait rotation toggle
+                IconButton(
+                    onClick = {
+                        isLandscapeLocked = !isLandscapeLocked
+                        (context as? Activity)?.requestedOrientation = if (isLandscapeLocked) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenRotation,
+                        contentDescription = "Rotation Paysage/Portrait",
+                        tint = if (isLandscapeLocked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f)
                     )
                 }
 
@@ -537,6 +587,39 @@ fun ViewerScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Reddit multi-image Gallery switcher pill above bottom bar
+        if (showOverlay && currentPost.galleryUrls.size > 1 && dismissProgress < 0.1f) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 86.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    TextButton(
+                        onClick = { galleryPageIndex = (galleryPageIndex - 1).coerceAtLeast(0) },
+                        enabled = galleryPageIndex > 0
+                    ) { Text("◀ Préc.", color = Color.White, fontSize = 12.sp) }
+                    Text(
+                        text = "Galerie ${galleryPageIndex + 1} / ${currentPost.galleryUrls.size}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    TextButton(
+                        onClick = { galleryPageIndex = (galleryPageIndex + 1).coerceAtMost(currentPost.galleryUrls.lastIndex) },
+                        enabled = galleryPageIndex < currentPost.galleryUrls.lastIndex
+                    ) { Text("Suiv. ▶", color = Color.White, fontSize = 12.sp) }
                 }
             }
         }
@@ -711,6 +794,7 @@ fun ViewerScreen(
     if (showDetailsSheet && !currentPost.isLocalFile) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val comments = commentsMap[currentPost.id].orEmpty()
+        val notes = notesMap[currentPost.id].orEmpty()
         val isLoadingComments = loadingCommentsPostId == currentPost.id
 
         val sortedTags = remember(currentPost.tags, tagCategoryCache) {
@@ -848,6 +932,32 @@ fun ViewerScreen(
                     }
                 }
 
+                if (notes.isNotEmpty()) {
+                    item {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Traductions / Notes Danbooru (${notes.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    items(notes, key = { "note_${it.id}" }) { note ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = note.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+
                 item {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(8.dp))
@@ -939,6 +1049,10 @@ fun ViewerScreen(
                         selectedTagForAction = null
                         showDetailsSheet = false
                         onAddTagToSearch("-$tagAction")
+                    }
+                    TagActionOption(Icons.Default.PersonAdd, "Suivre ce tag / artiste") {
+                        selectedTagForAction = null
+                        onFollowCreator(currentPost.booruSource, tagAction, tagAction)
                     }
                     TagActionOption(Icons.Default.Block, "Ajouter à ma Blacklist globale") {
                         selectedTagForAction = null

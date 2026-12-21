@@ -8,9 +8,13 @@ Construit en **Kotlin + Jetpack Compose + Material 3 + Media3 ExoPlayer + Coil +
 
 ---
 
-## Fonctionnalités (v2.1.0)
+## Fonctionnalités (v2.2.0)
 
-- **Multi-Sources unifiées** : bascule en 1 tap entre **Rule34.xxx** (tri par **Meilleur score** par défaut), **RedGIFs** (API v2 HD avec son), **Reddit** (n'importe quel subreddit `r/...`, favoris de subreddits, résolution native des vidéos `v.redd.it`, galeries et liens RedGIFs intégrés), **Danbooru**, **e621**, **Gelbooru** et **Realbooru**. Autocomplétion adaptée par source, vue Grille (2–4 colonnes) ou Feed vertical, badge **Son** et multi-sélection.
+- **Multi-Sources unifiées (9 sources)** : **Rule34.xxx** (tri Meilleur score par défaut), **RedGIFs** (API v2 HD avec son), **Reddit** (tous subreddits `r/...`, galeries multi-images complètes, audio natif `v.redd.it` via HLS, résolution auto RedGIFs), **Danbooru** (avec bulles traduites `notes.json`), **Yande.re**, **e621**, **Gelbooru**, **Realbooru** et **Rule34 Paheal**.
+- **Découverte 100 % locale** : flux **Pour toi** généré localement à partir de tes favoris + système de **Suivis** (artistes, tags, subreddits) sans aucun compte.
+- **Onglet Mangas / Doujinshis** : **HentaiFox**, **nhentai** (codes `#177013` + pont Cloudflare) et **E-Hentai** avec lecteur 3 modes (Webtoon, Manga D→G, Pages G→D), filtre de langue et téléchargement hors-ligne.
+- **Mode Reels Vidéos & Playlists personnalisées** : flux vertical plein écran façon TikTok sur n'importe quelle source, **ou** directement depuis tes Favoris / Collections !
+- **Confort Samsung** : lecteur **Comic HD tuilé**, **navigation aux boutons Volume (+ / −)**, **rotation rapide Portrait/Paysage**, option pour masquer complètement le **Mode Web**, **geste Panique (secouer le téléphone)**, **Coffre-fort Double PIN** (PIN principal + PIN leurre SFW), empreinte digitale, icône discrète (*« Notes »*) et **vérificateur de mises à jour GitHub intégré**.
 - **Onglet Mangas / Doujinshis multi-sources** : **HentaiFox**, **nhentai** (avec recherche par code `#177013` + pont WebView intégré pour validation Cloudflare si demandée) et **E-Hentai** :
   - Filtre de langue rapide (`Français`, `English`, `日本語`, `Toutes`).
   - Lecteur natif **3 modes** : **Scroll vertical (Webtoon)**, **Manga (Droite → Gauche)** et **Pages (Gauche → Droite)** avec zoom pincement/double-tap, barre de navigation rapide, reprise automatique à la dernière page lue et **téléchargement complet de tomes hors-ligne**.

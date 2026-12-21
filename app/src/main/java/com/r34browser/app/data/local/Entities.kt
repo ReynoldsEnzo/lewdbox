@@ -255,3 +255,12 @@ data class DoujinProgressEntity(
     val totalPages: Int,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "followed_creators")
+data class FollowedCreatorEntity(
+    @PrimaryKey val uniqueKey: String, // e.g. "RULE34:artist_name" or "REDDIT:hentai"
+    val source: String,
+    val query: String,
+    val label: String,
+    val createdAt: Long = System.currentTimeMillis()
+)

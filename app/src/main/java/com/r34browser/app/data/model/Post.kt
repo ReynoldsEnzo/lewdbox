@@ -8,9 +8,11 @@ enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: S
     REDGIFS("RedGIFs", "RedGIFs", "https://www.redgifs.com"),
     REDDIT("Reddit", "Reddit", "https://www.reddit.com"),
     DANBOORU("Danbooru", "Danbooru", "https://danbooru.donmai.us"),
+    YANDERE("Yande.re", "Yande.re", "https://yande.re"),
     E621("e621", "e621", "https://e621.net"),
     GELBOORU("Gelbooru", "Gelbooru", "https://gelbooru.com"),
-    REALBOORU("Realbooru", "Real", "https://realbooru.com");
+    REALBOORU("Realbooru", "Real", "https://realbooru.com"),
+    PAHEAL("R34 Paheal", "Paheal", "https://rule34.paheal.net");
 
     companion object {
         fun fromName(name: String?): BooruSource =
@@ -134,13 +136,14 @@ data class Post(
     val change: Long = 0L,
     val isLocalFile: Boolean = false,
     val booruSource: BooruSource = BooruSource.RULE34,
-    val preloadedTagCategories: Map<String, TagCategory> = emptyMap()
+    val preloadedTagCategories: Map<String, TagCategory> = emptyMap(),
+    val galleryUrls: List<String> = emptyList()
 ) {
     val mediaType: MediaType
         get() {
             val lower = fileUrl.lowercase().substringBefore('?')
             return when {
-                lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov") -> MediaType.VIDEO
+                lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov") || lower.endsWith(".m3u8") -> MediaType.VIDEO
                 lower.endsWith(".gif") -> MediaType.GIF
                 else -> MediaType.IMAGE
             }
@@ -181,9 +184,11 @@ data class Post(
             BooruSource.REDGIFS -> source.takeIf { it.startsWith("http") } ?: "https://www.redgifs.com/"
             BooruSource.REDDIT -> source.takeIf { it.startsWith("http") } ?: "https://www.reddit.com/"
             BooruSource.DANBOORU -> "https://danbooru.donmai.us/posts/$id"
+            BooruSource.YANDERE -> "https://yande.re/post/show/$id"
             BooruSource.E621 -> "https://e621.net/posts/$id"
             BooruSource.GELBOORU -> "https://gelbooru.com/index.php?page=post&s=view&id=$id"
             BooruSource.REALBOORU -> "https://realbooru.com/index.php?page=post&s=view&id=$id"
+            BooruSource.PAHEAL -> "https://rule34.paheal.net/post/view/$id"
         }
 
     val rawTags: String
@@ -263,4 +268,22 @@ data class DownloadTaskProgress(
     val title: String,
     val current: Int,
     val total: Int
+)
+
+data class PostNote(
+    val id: Long,
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val body: String
+)
+
+data class AppReleaseUpdate(
+    val tagName: String,
+    val releaseName: String,
+    val htmlUrl: String,
+    val apkDownloadUrl: String?,
+    val notes: String,
+    val isNewer: Boolean
 )

@@ -46,7 +46,14 @@ class MediaDownloader(
 
     suspend fun downloadPost(post: Post, hideFromGallery: Boolean): Result<DownloadOutcome> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = post.fileUrl
+            val rawUrl = post.fileUrl
+            val url = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
+                post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
+            ) {
+                post.sampleUrl
+            } else {
+                rawUrl
+            }
             val ext = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
             val mimeType = mimeTypeFromExtension(ext)
             val fileName = "${post.booruSource.shortLabel.lowercase()}_${post.id}.$ext"

@@ -3,9 +3,11 @@ package com.r34browser.app.data.api
 import android.util.Xml
 import android.webkit.CookieManager
 import com.r34browser.app.data.model.ApiPostDto
+import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
+import com.r34browser.app.data.model.PostNote
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.model.TagSuggestion
 import com.r34browser.app.data.model.toDomain
@@ -44,6 +46,8 @@ object NetworkConfig {
         host.contains("redgifs.com") -> "https://www.redgifs.com/"
         host.contains("reddit.com") || host.contains("redd.it") -> "https://www.reddit.com/"
         host.contains("donmai.us") || host.contains("danbooru") -> "https://danbooru.donmai.us/"
+        host.contains("yande.re") -> "https://yande.re/"
+        host.contains("paheal.net") -> "https://rule34.paheal.net/"
         host.contains("e621.net") -> "https://e621.net/"
         host.contains("gelbooru.com") -> "https://gelbooru.com/"
         host.contains("realbooru.com") -> "https://realbooru.com/"
@@ -112,9 +116,11 @@ class Rule34ApiClient(
     ): List<Post> = when (source) {
         BooruSource.RULE34 -> fetchPosts(tags, page, limit, r34UserId, r34ApiKey)
         BooruSource.DANBOORU -> fetchDanbooruPosts(tags, page, limit)
+        BooruSource.YANDERE -> fetchYanderePosts(tags, page, limit)
         BooruSource.E621 -> fetchE621Posts(tags, page, limit)
         BooruSource.GELBOORU -> fetchGelbooruPosts(tags, page, limit, gelbooruUserId, gelbooruApiKey)
         BooruSource.REALBOORU -> fetchRealbooruPosts(tags, page, limit)
+        BooruSource.PAHEAL -> fetchPahealPosts(tags, page, limit)
         BooruSource.REDGIFS, BooruSource.REDDIT -> emptyList()
     }
 
@@ -200,6 +206,196 @@ class Rule34ApiClient(
             )
             dtos.map { it.toDomain(BooruSource.RULE34) }.filter { it.fileUrl.isNotBlank() }
         }
+    }
+
+    private suspend fun fetchYanderePosts(
+        tags: String,
+        page: Int,
+        limit: Int
+    ): List<Post> = withContext(Dispatchers.IO) {
+        val mapped = tags.trim().split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .map { token ->
+                when (token.lowercase()) {
+                    "sort:score:desc" -> "order:score"
+                    "sort:updated:desc" -> "order:change"
+                    "sort:random" -> "order:random"
+                    else -> token
+                }
+            }
+            .joinToString(" ")
+
+        val urlBuilder = "https://yande.re/post.json".toHttpUrl().newBuilder()
+            .addQueryParameter("page", (page + 1).toString())
+            .addQueryParameter("limit", limit.coerceAtMost(100).toString())
+        if (mapped.isNotBlank()) urlBuilder.addQueryParameter("tags", mapped)
+
+        val req = Request.Builder().url(urlBuilder.build()).get().build()
+        okHttpClient.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty().trim()
+            if (!res.isSuccessful) throw IOException("Yande.re HTTP ${res.code}")
+            if (!body.startsWith("[")) return@withContext emptyList()
+            json.parseToJsonElement(body).jsonArray.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val fileUrl = obj["file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (fileUrl.isBlank()) return@mapNotNull null
+                val sampleUrl = obj["sample_url"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { fileUrl }
+                val previewUrl = obj["preview_url"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { sampleUrl }
+                Post(
+                    id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
+                    previewUrl = previewUrl,
+                    sampleUrl = sampleUrl,
+                    fileUrl = fileUrl,
+                    width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0,
+                    height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0,
+                    owner = obj["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    rating = obj["rating"]?.jsonPrimitive?.contentOrNull ?: "e",
+                    score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0,
+                    tags = obj["tags"]?.jsonPrimitive?.contentOrNull.orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() },
+                    source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    parentId = obj["parent_id"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    booruSource = BooruSource.YANDERE
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchPahealPosts(
+        tags: String,
+        page: Int,
+        limit: Int
+    ): List<Post> = withContext(Dispatchers.IO) {
+        val cleanTags = tags.trim().split(Regex("\\s+"))
+            .filter { it.isNotBlank() && !it.startsWith("sort:") && !it.startsWith("score:") }
+            .joinToString(" ")
+
+        val urlBuilder = "https://rule34.paheal.net/api/danbooru/find_posts/index.xml".toHttpUrl().newBuilder()
+            .addQueryParameter("limit", limit.coerceAtMost(50).toString())
+            .addQueryParameter("pid", page.toString())
+        if (cleanTags.isNotBlank()) urlBuilder.addQueryParameter("tags", cleanTags)
+
+        val req = Request.Builder().url(urlBuilder.build()).get().build()
+        okHttpClient.newCall(req).execute().use { res ->
+            val xml = res.body?.string().orEmpty().trim()
+            if (!res.isSuccessful) throw IOException("Paheal HTTP ${res.code}")
+            if (!xml.startsWith("<")) return@withContext emptyList()
+            val list = mutableListOf<Post>()
+            try {
+                val parser = Xml.newPullParser()
+                parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+                parser.setInput(StringReader(xml))
+                var ev = parser.eventType
+                while (ev != XmlPullParser.END_DOCUMENT) {
+                    if (ev == XmlPullParser.START_TAG && parser.name == "tag") {
+                        val id = parser.getAttributeValue(null, "id")?.toLongOrNull() ?: 0L
+                        val fileUrl = parser.getAttributeValue(null, "file_url").orEmpty()
+                        val previewUrl = parser.getAttributeValue(null, "preview_url").orEmpty().ifBlank { fileUrl }
+                        val w = parser.getAttributeValue(null, "width")?.toIntOrNull() ?: 0
+                        val h = parser.getAttributeValue(null, "height")?.toIntOrNull() ?: 0
+                        val score = parser.getAttributeValue(null, "score")?.toIntOrNull() ?: 0
+                        val rawTags = parser.getAttributeValue(null, "tags").orEmpty()
+                        val author = parser.getAttributeValue(null, "author").orEmpty()
+                        val source = parser.getAttributeValue(null, "source").orEmpty()
+                        if (id > 0L && fileUrl.isNotBlank()) {
+                            list.add(
+                                Post(
+                                    id = id,
+                                    previewUrl = previewUrl,
+                                    sampleUrl = fileUrl,
+                                    fileUrl = fileUrl,
+                                    width = w,
+                                    height = h,
+                                    owner = author,
+                                    rating = "explicit",
+                                    score = score,
+                                    tags = rawTags.split(Regex("\\s+")).filter { it.isNotBlank() },
+                                    source = source,
+                                    booruSource = BooruSource.PAHEAL
+                                )
+                            )
+                        }
+                    }
+                    ev = parser.next()
+                }
+            } catch (_: Exception) {
+            }
+            list
+        }
+    }
+
+    suspend fun fetchDanbooruNotes(postId: Long): List<PostNote> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://danbooru.donmai.us/notes.json".toHttpUrl().newBuilder()
+                .addQueryParameter("search[post_id]", postId.toString())
+                .addQueryParameter("search[is_active]", "true")
+                .build()
+            okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                val body = res.body?.string().orEmpty().trim()
+                if (!res.isSuccessful || !body.startsWith("[")) return@use emptyList()
+                json.parseToJsonElement(body).jsonArray.mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val rawBody = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val cleanBody = android.text.Html.fromHtml(rawBody, android.text.Html.FROM_HTML_MODE_LEGACY)
+                        .toString().trim()
+                    if (cleanBody.isBlank()) return@mapNotNull null
+                    PostNote(
+                        id = obj["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        x = obj["x"]?.jsonPrimitive?.intOrNull ?: 0,
+                        y = obj["y"]?.jsonPrimitive?.intOrNull ?: 0,
+                        width = obj["width"]?.jsonPrimitive?.intOrNull ?: 100,
+                        height = obj["height"]?.jsonPrimitive?.intOrNull ?: 60,
+                        body = cleanBody
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun checkGithubReleaseUpdate(currentVersionName: String): Result<AppReleaseUpdate> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty().trim()
+                if (!res.isSuccessful) throw IOException("GitHub API HTTP ${res.code}")
+                val obj = json.parseToJsonElement(body).jsonObject
+                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { tag }
+                val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val notes = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val assets = obj["assets"] as? JsonArray
+                val apkUrl = assets?.firstNotNullOfOrNull { el ->
+                    val a = el as? JsonObject ?: return@firstNotNullOfOrNull null
+                    val dl = a["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    dl.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                }
+                val isNewer = isRemoteVersionNewer(currentVersionName, tag.removePrefix("v"))
+                AppReleaseUpdate(
+                    tagName = tag,
+                    releaseName = name,
+                    htmlUrl = htmlUrl,
+                    apkDownloadUrl = apkUrl,
+                    notes = notes,
+                    isNewer = isNewer
+                )
+            }
+        }
+    }
+
+    private fun isRemoteVersionNewer(localVer: String, remoteVer: String): Boolean {
+        val lParts = localVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+        val rParts = remoteVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+        val maxLen = maxOf(lParts.size, rParts.size)
+        for (i in 0 until maxLen) {
+            val l = lParts.getOrElse(i) { 0 }
+            val r = rParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
     }
 
     private suspend fun fetchDanbooruPosts(

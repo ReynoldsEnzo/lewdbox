@@ -134,4 +134,14 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDoujinProgress(item: DoujinProgressEntity)
+
+    // Followed Artists / Creators / Subreddits
+    @Query("SELECT * FROM followed_creators ORDER BY createdAt DESC")
+    fun observeFollowedCreators(): Flow<List<FollowedCreatorEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFollowedCreator(item: FollowedCreatorEntity)
+
+    @Query("DELETE FROM followed_creators WHERE uniqueKey = :key")
+    suspend fun deleteFollowedCreator(key: String)
 }
