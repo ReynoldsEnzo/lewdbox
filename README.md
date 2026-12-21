@@ -2,7 +2,7 @@
 
 A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW media, video, booru & doujinshi browser built with **Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, Coil, and Room**, optimized for AMOLED displays, one-handed phones, tablets, and Samsung DeX.
 
-[![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest)
+[![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/ReynoldsEnzo/lewdbox/releases/latest)
 ![Vibe Coded](https://img.shields.io/badge/Built%20with-Vibe%20Coding-a855f7?style=for-the-badge)
 
 > **Note:** This app is vibe-coded with AI assistance. Automated JVM unit tests, Android Lint, and signed APK builds run in GitHub Actions CI on every push and release tag — bug reports, feature requests, and pull requests are always welcome!
@@ -36,7 +36,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ## Installation (APK)
 
-1. Download the latest `.apk` from the [**Releases**](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest) page.
+1. Download the latest `.apk` from the [**Releases**](https://github.com/ReynoldsEnzo/lewdbox/releases/latest) page.
 2. Open the APK on your Android device (allow installation from unknown sources if prompted).
 3. For **Rule34.xxx**, tap **Get Free API Key** on launch (or paste your free `user_id` & `api_key` from *rule34.xxx → Account → Options* in **Settings**). **RedGIFs**, **Reddit**, **Danbooru**, **Yande.re**, **Konachan**, **e621**, **Xbooru**, **Kemono**, **Coomer**, **Hitomi.la**, and **E-Hentai** work out of the box with no API key required.
 
@@ -69,8 +69,8 @@ signing.keyPassword=YOUR_PASSWORD
 
 ## Feedback & Support
 
-- **Found a bug?** [Open a Bug Report](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=bug_report.md)
-- **Have an idea or source request?** [Submit a Feature Request](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=feature_request.md)
+- **Found a bug?** [Open a Bug Report](https://github.com/ReynoldsEnzo/lewdbox/issues/new?template=bug_report.md)
+- **Have an idea or source request?** [Submit a Feature Request](https://github.com/ReynoldsEnzo/lewdbox/issues/new?template=feature_request.md)
 
 ### Support Development (Crypto Donations)
 

@@ -50,7 +50,7 @@ class AppUpdater(
 
     companion object {
         private const val LATEST_RELEASE_API =
-            "https://api.github.com/repos/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest"
+            "https://api.github.com/repos/ReynoldsEnzo/lewdbox/releases/latest"
         private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
         private val SAFE_FILENAME_CHARS = Regex("[^A-Za-z0-9._\\-]")
         private val WHITESPACE_REGEX = Regex("\\s+")
