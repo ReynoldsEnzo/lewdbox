@@ -1585,7 +1585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _snackbarEvents.tryEmit(
                 if (enabled) "Discreet \"Notes\" icon enabled (launcher may take 2-3s to refresh)"
-                else "Restored \"R34 Browser\" icon"
+                else "Restored \"LewdBox\" icon"
             )
         }
     }

@@ -1,6 +1,6 @@
-# R34 Browser (Android)
+# LewdBox (Android)
 
-A **100% free, open-source, ad-free, subscription-free** multi-source Android media & doujinshi browser built with **Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, Coil, and Room**, optimized for AMOLED displays and one-handed mobile use.
+A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW media, video, booru & doujinshi browser built with **Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, Coil, and Room**, optimized for AMOLED displays, one-handed phones, tablets, and Samsung DeX.
 
 [![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest)
 ![Vibe Coded](https://img.shields.io/badge/Built%20with-Vibe%20Coding-a855f7?style=for-the-badge)
@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** multi-source Android me
 
 ---
 
-## Features (v2.3.0)
+## Features (v2.3.1)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, and automatic RedGIFs resolution), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **e621**, **Gelbooru**, **Realbooru**, **Rule34 Paheal**, **Kemono** (Patreon/Fanbox/Gumroad creator archives), and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:

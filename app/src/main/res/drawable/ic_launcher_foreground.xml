@@ -4,24 +4,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer mint rounded border -->
+    <!-- Outer neon rose rounded box frame (centered inside adaptive safe zone) -->
     <path
-        android:fillColor="#AEE5A4"
-        android:pathData="M28,28 L80,28 A12,12 0 0,1 92,40 L92,68 A12,12 0 0,1 80,80 L28,80 A12,12 0 0,1 16,68 L16,40 A12,12 0 0,1 28,28 Z" />
-    <!-- Inner dark card -->
+        android:fillColor="#FB7185"
+        android:pathData="M31,26 L77,26 A10,10 0 0,1 87,36 L87,72 A10,10 0 0,1 77,82 L31,82 A10,10 0 0,1 21,72 L21,36 A10,10 0 0,1 31,26 Z" />
+    <!-- Inner dark obsidian box -->
     <path
-        android:fillColor="#0E1511"
-        android:pathData="M30,32 L78,32 A8,8 0 0,1 86,40 L86,68 A8,8 0 0,1 78,76 L30,76 A8,8 0 0,1 22,68 L22,40 A8,8 0 0,1 30,32 Z" />
-    <!-- Letter R -->
+        android:fillColor="#110C1A"
+        android:pathData="M33,30 L75,30 A7,7 0 0,1 82,37 L82,71 A7,7 0 0,1 75,78 L33,78 A7,7 0 0,1 26,71 L26,37 A7,7 0 0,1 33,30 Z" />
+    <!-- Top box flap accent -->
     <path
-        android:fillColor="#AEE5A4"
-        android:pathData="M28,43 L38,43 C42.5,43 45,45.5 45,49.5 C45,52.5 43.4,54.7 40.8,55.5 L45.5,65 L40.2,65 L36.1,56.5 L33,56.5 L33,65 L28,65 Z M33,47.2 L33,52.2 L37.5,52.2 C39.3,52.2 40.2,51.2 40.2,49.7 C40.2,48.2 39.3,47.2 37.5,47.2 Z" />
-    <!-- Digit 3 -->
+        android:fillColor="#F472B6"
+        android:pathData="M38,30 L70,30 L66,36 L42,36 Z" />
+    <!-- Letter L -->
     <path
-        android:fillColor="#6EE7B7"
-        android:pathData="M49,43 L62,43 L62,47.2 L55,51.6 L57.5,51.6 C61.2,51.6 63.2,54 63.2,58 C63.2,62.3 60.2,65.2 55.2,65.2 C52,65.2 49.4,64 47.8,62 L50.6,58.6 C51.8,60 53.3,60.8 55.1,60.8 C57.2,60.8 58.4,59.7 58.4,58 C58.4,56.2 57.1,55.2 54.6,55.2 L51.8,55.2 L51.8,52 L56.5,47.5 L49,47.5 Z" />
-    <!-- Digit 4 -->
+        android:fillColor="#FFF1F2"
+        android:pathData="M34,42 L40.5,42 L40.5,63.5 L51.5,63.5 L51.5,69 L34,69 Z" />
+    <!-- Letter B -->
     <path
-        android:fillColor="#AEE5A4"
-        android:pathData="M74,43 L79,43 L79,56 L82,56 L82,60.3 L79,60.3 L79,65 L74.2,65 L74.2,60.3 L65.5,60.3 L65.5,56.2 Z M74.2,49.5 L70.2,56 L74.2,56 Z" />
+        android:fillColor="#FB7185"
+        android:pathData="M56,42 L67.5,42 C72.2,42 75,44.4 75,48.5 C75,51.3 73.6,53.3 71.2,54.4 C74.2,55.3 76,57.7 76,61 C76,66 72.5,69 66.8,69 L56,69 Z M62.2,47 L62.2,52.4 L66.5,52.4 C68.3,52.4 69.3,51.4 69.3,49.7 C69.3,48 68.3,47 66.5,47 Z M62.2,57.2 L62.2,63.8 L67,63.8 C69,63.8 70.2,62.7 70.2,60.5 C70.2,58.4 69,57.2 67,57.2 Z" />
 </vector>

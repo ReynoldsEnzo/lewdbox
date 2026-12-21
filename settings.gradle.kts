@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "R34Browser"
+rootProject.name = "LewdBox"
 include(":app")

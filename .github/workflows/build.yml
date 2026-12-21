@@ -55,17 +55,17 @@ jobs:
       - name: Rename APK
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-dev}"
-          cp app/build/outputs/apk/release/app-release.apk "R34Browser-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "LewdBox-${TAG_NAME}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: R34Browser-APK
-          path: R34Browser-*.apk
+          name: LewdBox-APK
+          path: LewdBox-*.apk
 
       - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: R34Browser-*.apk
+          files: LewdBox-*.apk
           generate_release_notes: true

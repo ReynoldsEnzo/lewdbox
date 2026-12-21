@@ -92,9 +92,9 @@ class MediaDownloader(
                         MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                     }
                     val relativePath = if (isVideo) {
-                        "${Environment.DIRECTORY_MOVIES}/R34Browser"
+                        "${Environment.DIRECTORY_MOVIES}/LewdBox"
                     } else {
-                        "${Environment.DIRECTORY_PICTURES}/R34Browser"
+                        "${Environment.DIRECTORY_PICTURES}/LewdBox"
                     }
 
                     val values = ContentValues().apply {
@@ -128,7 +128,7 @@ class MediaDownloader(
                     val rootDir = Environment.getExternalStoragePublicDirectory(
                         if (post.mediaType == MediaType.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
                     )
-                    val targetDir = File(rootDir, "R34Browser")
+                    val targetDir = File(rootDir, "LewdBox")
                     if (!targetDir.exists()) targetDir.mkdirs()
                     val outFile = File(targetDir, fileName)
                     outFile.outputStream().use { output ->
@@ -220,7 +220,7 @@ class MediaDownloader(
                     message = "Snapshot saved privately: $fileName"
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    val relativePath = "${Environment.DIRECTORY_PICTURES}/R34Browser"
+                    val relativePath = "${Environment.DIRECTORY_PICTURES}/LewdBox"
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                         put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
@@ -247,7 +247,7 @@ class MediaDownloader(
                 } else {
                     @Suppress("DEPRECATION")
                     val rootDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
-                    val targetDir = File(rootDir, "R34Browser")
+                    val targetDir = File(rootDir, "LewdBox")
                     if (!targetDir.exists()) targetDir.mkdirs()
                     val outFile = File(targetDir, fileName)
                     outFile.outputStream().use { out ->
@@ -331,7 +331,7 @@ class MediaDownloader(
                 )
             }
 
-        // 2. Public MediaStore (Pictures/R34Browser & Movies/R34Browser)
+        // 2. Public MediaStore (Pictures/LewdBox & Movies/LewdBox, plus legacy R34Browser folder)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collections = listOf(
                 MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to MediaType.IMAGE,
@@ -346,8 +346,8 @@ class MediaDownloader(
             )
             collections.forEach { (collectionUri, defaultType) ->
                 runCatching {
-                    val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-                    val args = arrayOf("%R34Browser%")
+                    val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+                    val args = arrayOf("%LewdBox%", "%R34Browser%")
                     context.contentResolver.query(collectionUri, projection, selection, args, null)?.use { cursor ->
                         val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
                         val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)

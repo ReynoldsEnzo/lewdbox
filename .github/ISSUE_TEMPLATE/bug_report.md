@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a crash, broken source, or visual issue in R34 Browser
+about: Report a crash, broken source, or visual issue in LewdBox
 title: "[Bug] "
 labels: bug
 assignees: ''
