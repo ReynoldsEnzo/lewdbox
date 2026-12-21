@@ -146,4 +146,29 @@ interface AppDao {
 
     @Query("DELETE FROM followed_creators WHERE uniqueKey = :key")
     suspend fun deleteFollowedCreator(key: String)
+
+    // Direct suspend snapshots for atomic transactions (BackupManager)
+    @Query("SELECT * FROM favorite_posts ORDER BY savedAt DESC")
+    suspend fun getAllFavorites(): List<FavoritePostEntity>
+
+    @Query("SELECT id FROM favorite_posts")
+    suspend fun getAllFavoriteIds(): List<Long>
+
+    @Query("SELECT * FROM collections ORDER BY createdAt DESC")
+    suspend fun getAllCollections(): List<CollectionEntity>
+
+    @Query("SELECT postId FROM collection_posts WHERE collectionId = :collectionId ORDER BY addedAt DESC")
+    suspend fun getPostIdsInCollection(collectionId: Long): List<Long>
+
+    @Query("SELECT * FROM saved_searches ORDER BY createdAt DESC")
+    suspend fun getAllSavedSearches(): List<SavedSearchEntity>
+
+    @Query("SELECT * FROM doujin_favorites ORDER BY savedAt DESC")
+    suspend fun getAllDoujinFavorites(): List<DoujinFavoriteEntity>
+
+    @Query("SELECT * FROM doujin_progress")
+    suspend fun getAllDoujinProgress(): List<DoujinProgressEntity>
+
+    @Query("SELECT * FROM followed_creators ORDER BY createdAt DESC")
+    suspend fun getAllFollowedCreators(): List<FollowedCreatorEntity>
 }

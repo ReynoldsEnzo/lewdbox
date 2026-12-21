@@ -307,9 +307,8 @@ fun WebModeScreen(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
@@ -396,7 +395,15 @@ fun WebModeScreen(
                             }
                         }
 
-                        loadUrl(startUrl)
+                        val parsedStart = android.net.Uri.parse(startUrl)
+                        val safeStart = if (parsedStart.scheme.equals("https", ignoreCase = true) &&
+                            WebViewHostPolicy.isHostAllowed(parsedStart.host.orEmpty())
+                        ) {
+                            startUrl
+                        } else {
+                            API_HOME_URL
+                        }
+                        loadUrl(safeStart)
                         webViewRef = this
                     }
                 },

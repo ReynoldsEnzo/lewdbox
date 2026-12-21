@@ -12,6 +12,7 @@ import com.r34browser.app.data.local.SavedSearchEntity
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.prefs.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -105,15 +106,15 @@ class BackupManager(
 
     suspend fun exportToJson(): String {
         val (favs, backupCols, saved, doujinFavs, doujinProg, followed) = database.withTransaction {
-            val f = dao.observeFavorites().first()
-            val cols = dao.observeCollections().first()
-            val s = dao.observeSavedSearches().first()
-            val df = dao.observeDoujinFavorites().first()
-            val dp = dao.observeDoujinProgress().first()
-            val fc = dao.observeFollowedCreators().first()
+            val f = dao.getAllFavorites()
+            val cols = dao.getAllCollections()
+            val s = dao.getAllSavedSearches()
+            val df = dao.getAllDoujinFavorites()
+            val dp = dao.getAllDoujinProgress()
+            val fc = dao.getAllFollowedCreators()
             val bCols = cols.map { col ->
-                val posts = dao.observePostsInCollection(col.id).first()
-                BackupCollection(name = col.name, postIds = posts.map { it.id })
+                val postIds = dao.getPostIdsInCollection(col.id)
+                BackupCollection(name = col.name, postIds = postIds)
             }
             BackupDbSnapshot(f, bCols, s, df, dp, fc)
         }
@@ -177,10 +178,10 @@ class BackupManager(
         return json.encodeToString(payload)
     }
 
-    suspend fun importFromJson(rawJson: String): Result<String> = runCatching {
+    suspend fun importFromJson(rawJson: String): Result<String> = try {
         val payload = json.decodeFromString(AppBackupPayload.serializer(), rawJson)
 
-        // Atomic Room transaction so partial failures never corrupt local data
+        // Atomic Room transaction using direct suspend DAO queries so partial failures never corrupt local data
         database.withTransaction {
             payload.favorites.forEach { fav ->
                 dao.upsertFavorite(
@@ -202,23 +203,30 @@ class BackupManager(
                 )
             }
 
-            val existingCollections = dao.observeCollections().first()
-            val favIdSet = dao.observeFavoriteIds().first().toSet()
+            val collectionIdByName = dao.getAllCollections()
+                .associate { it.name.lowercase() to it.id }
+                .toMutableMap()
+            val favIdSet = dao.getAllFavoriteIds().toSet()
 
             payload.collections.forEach { bCol ->
-                val existing = existingCollections.find { it.name.equals(bCol.name, ignoreCase = true) }
-                val colId = existing?.id ?: dao.insertCollection(CollectionEntity(name = bCol.name))
-                bCol.postIds.forEach { postId ->
+                val cleanName = bCol.name.trim()
+                if (cleanName.isBlank()) return@forEach
+                val colId = collectionIdByName[cleanName.lowercase()]
+                    ?: dao.insertCollection(CollectionEntity(name = cleanName)).also { newId ->
+                        collectionIdByName[cleanName.lowercase()] = newId
+                    }
+                bCol.postIds.distinct().forEach { postId ->
                     if (favIdSet.contains(postId)) {
                         dao.addPostToCollection(CollectionPostCrossRef(collectionId = colId, postId = postId))
                     }
                 }
             }
 
-            val existingSearches = dao.observeSavedSearches().first().map { it.query.lowercase() }.toSet()
+            val seenSearches = dao.getAllSavedSearches().map { it.query.lowercase() }.toMutableSet()
             payload.savedSearches.forEach { s ->
-                if (!existingSearches.contains(s.query.lowercase())) {
-                    dao.insertSavedSearch(SavedSearchEntity(label = s.label, query = s.query))
+                val cleanQuery = s.query.trim()
+                if (cleanQuery.isNotBlank() && seenSearches.add(cleanQuery.lowercase())) {
+                    dao.insertSavedSearch(SavedSearchEntity(label = s.label, query = cleanQuery))
                 }
             }
 
@@ -269,7 +277,13 @@ class BackupManager(
             searchPresets = payload.searchPresets
         )
 
-        "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.doujinFavorites.size} manga favs, ${payload.followedCreators.size} followed"
+        Result.success(
+            "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.doujinFavorites.size} manga favs, ${payload.followedCreators.size} followed"
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
     }
 
     private data class BackupDbSnapshot(

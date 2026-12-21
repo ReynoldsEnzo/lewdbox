@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.5.0)
+## Features (v2.6.0)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
@@ -30,7 +30,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
   - **Volume button navigation (`+` / `−`)** across Viewer, Reels, and Manga Reader.
   - **Optional Web Mode toggle** (hidden by default; enable in Settings if desired).
   - **Panic Shake gesture** (shake phone firmly to immediately lock and hide the app).
-  - **Hardened Double-PIN Vault & Privacy**: Background-thread salted **PBKDF2-HMAC-SHA256** PIN verification (masked input, persistent DataStore 5-attempt lockout, automatic background re-lock, transparent legacy PIN upgrade), strict **Decoy Safe Mode** (blocks `rating:*` bypasses and persistent Room writes, hides Manga tab, API keys, PINs, Backups, and private vault storage), `android:allowBackup="false"` (blocks Google Drive cloud backup), biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, atomic full-state JSON backup export/import, and **fail-closed 1-tap GitHub Release self-updater** (streaming progress bar, mandatory exact-filename **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
+  - **Hardened Double-PIN Vault & Privacy**: Cold-start lock gate (never loads feeds or UI before DataStore verifies lock state), background-thread salted **PBKDF2-HMAC-SHA256** PIN verification (masked inputs, current-PIN confirmation before changing/disabling lock, anti-clock-tampering monotonic 5-attempt lockout, automatic background re-lock, transparent legacy PIN upgrade), strict **Decoy Safe Mode** (blocks `rating:*` bypasses, NSFW-only sources, Cross-Search, and all destructive/persistent mutations; hides Manga tab, API keys, PINs, Backups, and private vault storage), `android:allowBackup="false"` + Android 12+ `dataExtractionRules`, biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, atomic full-state JSON backup export/import, and **fail-closed 1-tap GitHub Release self-updater** (streaming progress bar, mandatory exact-filename **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
 
 ---
 

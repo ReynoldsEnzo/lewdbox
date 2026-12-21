@@ -1,6 +1,7 @@
 package com.r34browser.app.data.prefs
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -70,6 +71,7 @@ data class AppSettings(
     val decoyPin: String = "",
     val failedPinAttempts: Int = 0,
     val pinLockoutUntilMs: Long = 0L,
+    val pinLockoutElapsedMs: Long = 0L,
     val accentTheme: AccentTheme = AccentTheme.MINT,
     val pureAmoledBlack: Boolean = false,
     val defaultMinScore: Int = 0,
@@ -125,6 +127,7 @@ class SettingsRepository(private val context: Context) {
         val DECOY_PIN = stringPreferencesKey("decoy_pin")
         val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
         val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
+        val PIN_LOCKOUT_ELAPSED_MS = longPreferencesKey("pin_lockout_elapsed_ms")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val PURE_AMOLED = booleanPreferencesKey("pure_amoled")
         val DEFAULT_MIN_SCORE = intPreferencesKey("default_min_score")
@@ -203,6 +206,7 @@ class SettingsRepository(private val context: Context) {
             decoyPin = prefs[Keys.DECOY_PIN].orEmpty(),
             failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
             pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L,
+            pinLockoutElapsedMs = prefs[Keys.PIN_LOCKOUT_ELAPSED_MS] ?: 0L,
             accentTheme = accentTheme,
             pureAmoledBlack = prefs[Keys.PURE_AMOLED] ?: false,
             defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0,
@@ -365,12 +369,20 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.PANIC_SHAKE] = enabled }
     }
 
-    suspend fun setVaultPins(realPin: String, decoyPin: String) {
+    suspend fun setVaultPins(
+        realPin: String,
+        decoyPin: String,
+        keepExistingDecoyIfBlank: Boolean = false
+    ) {
         val cleanReal = realPin.trim()
         val cleanDecoy = decoyPin.trim()
-        context.dataStore.edit {
-            it[Keys.CUSTOM_PIN] = if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
-            it[Keys.DECOY_PIN] = if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_PIN] = if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
+            if (cleanReal.isEmpty()) {
+                prefs[Keys.DECOY_PIN] = ""
+            } else if (cleanDecoy.isNotEmpty() || !keepExistingDecoyIfBlank) {
+                prefs[Keys.DECOY_PIN] = if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
+            }
         }
     }
 
@@ -424,6 +436,7 @@ class SettingsRepository(private val context: Context) {
             if (nextAttempts >= maxAttempts) {
                 prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
                 prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = System.currentTimeMillis() + lockoutDurationMs
+                prefs[Keys.PIN_LOCKOUT_ELAPSED_MS] = SystemClock.elapsedRealtime() + lockoutDurationMs
             } else {
                 prefs[Keys.FAILED_PIN_ATTEMPTS] = nextAttempts
             }
@@ -434,6 +447,7 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
             prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+            prefs[Keys.PIN_LOCKOUT_ELAPSED_MS] = 0L
         }
     }
 

@@ -3,4 +3,6 @@
     <cache-path name="shared_media" path="shared_media/" />
     <cache-path name="apk_updates" path="updates/" />
     <external-files-path name="private_downloads" path="Download/R34Private/" />
+    <external-path name="public_pictures" path="Pictures/LewdBox/" />
+    <external-path name="public_movies" path="Movies/LewdBox/" />
 </paths>

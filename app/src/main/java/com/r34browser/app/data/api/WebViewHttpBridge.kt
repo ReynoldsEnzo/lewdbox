@@ -24,8 +24,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.IOException
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 data class WebViewFetchResult(
     val statusCode: Int,
@@ -40,14 +40,15 @@ data class WebViewFetchResult(
  *
  * Security & memory hygiene:
  * - Enforces HTTPS + WebViewHostPolicy allowlist before loading or fetching.
+ * - Uses unguessable 128-bit cryptographic request nonces to prevent JS callback spoofing.
  * - Disallows mixed HTTP/HTTPS content.
  * - Automatically destroys the offscreen WebView after 60s of inactivity.
  */
 class WebViewHttpBridge(private val appContext: Context) {
 
     private val mutex = Mutex()
-    private val requestCounter = AtomicInteger(1)
-    private val pendingFetches = ConcurrentHashMap<Int, CompletableDeferred<WebViewFetchResult>>()
+    private val secureRandom = SecureRandom()
+    private val pendingFetches = ConcurrentHashMap<String, CompletableDeferred<WebViewFetchResult>>()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var webView: WebView? = null
@@ -55,15 +56,21 @@ class WebViewHttpBridge(private val appContext: Context) {
     private var pageLoadDeferred: CompletableDeferred<Boolean>? = null
     private var idleCleanupJob: Job? = null
 
+    private fun generateRequestNonce(): String {
+        val bytes = ByteArray(16)
+        secureRandom.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
     private inner class JsCallbackBridge {
         @JavascriptInterface
-        fun onFetchResult(reqId: Int, status: Int, body: String) {
-            pendingFetches.remove(reqId)?.complete(WebViewFetchResult(status, body))
+        fun onFetchResult(reqToken: String, status: Int, body: String) {
+            pendingFetches.remove(reqToken)?.complete(WebViewFetchResult(status, body))
         }
 
         @JavascriptInterface
-        fun onFetchError(reqId: Int, errorMessage: String) {
-            pendingFetches.remove(reqId)?.complete(WebViewFetchResult(0, errorMessage))
+        fun onFetchError(reqToken: String, errorMessage: String) {
+            pendingFetches.remove(reqToken)?.complete(WebViewFetchResult(0, errorMessage))
         }
     }
 
@@ -75,7 +82,6 @@ class WebViewHttpBridge(private val appContext: Context) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.databaseEnabled = true
             settings.loadsImagesAutomatically = false
             settings.blockNetworkImage = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -175,11 +181,12 @@ class WebViewHttpBridge(private val appContext: Context) {
             throw IOException("WebView could not reach $origin (System DNS / VPN may be blocking this domain)")
         }
 
-        val reqId = requestCounter.getAndIncrement()
+        val reqToken = generateRequestNonce()
         val deferred = CompletableDeferred<WebViewFetchResult>()
-        pendingFetches[reqId] = deferred
+        pendingFetches[reqToken] = deferred
 
         val quotedUrl = JSONObject.quote(url)
+        val quotedToken = JSONObject.quote(reqToken)
         val js = """
             (function() {
                 fetch($quotedUrl, {
@@ -189,11 +196,11 @@ class WebViewHttpBridge(private val appContext: Context) {
                 })
                 .then(function(resp) {
                     return resp.text().then(function(txt) {
-                        LewdBoxBridge.onFetchResult($reqId, resp.status, txt);
+                        LewdBoxBridge.onFetchResult($quotedToken, resp.status, txt);
                     });
                 })
                 .catch(function(err) {
-                    LewdBoxBridge.onFetchError($reqId, String(err));
+                    LewdBoxBridge.onFetchError($quotedToken, String(err));
                 });
             })();
         """.trimIndent()
@@ -203,7 +210,7 @@ class WebViewHttpBridge(private val appContext: Context) {
         }
 
         val result = withTimeoutOrNull(15_000L) { deferred.await() }
-        pendingFetches.remove(reqId)
+        pendingFetches.remove(reqToken)
         scheduleIdleDestroy()
         result ?: throw IOException("WebView fetch timed out for $origin")
     }

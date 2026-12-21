@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -138,11 +139,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
             R34BrowserTheme(
                 accentTheme = settings.accentTheme,
                 pureAmoledBlack = settings.pureAmoledBlack
             ) {
-                LaunchedEffect(settings.privacyScreen) {
+                LaunchedEffect(isSettingsLoaded, settings.privacyScreen) {
+                    if (!isSettingsLoaded) return@LaunchedEffect
                     if (settings.privacyScreen) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     } else {
@@ -150,25 +153,42 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
 
-                LaunchedEffect(settings.panicShakeEnabled) {
+                LaunchedEffect(isSettingsLoaded, settings.panicShakeEnabled) {
+                    if (!isSettingsLoaded) return@LaunchedEffect
                     updateAccelerometerRegistration(settings.panicShakeEnabled)
                 }
 
-                LaunchedEffect(settings.hasAnyLock, settings.biometricLock) {
+                LaunchedEffect(isSettingsLoaded, settings.hasAnyLock, settings.biometricLock) {
+                    if (!isSettingsLoaded) return@LaunchedEffect
                     if (!settings.hasAnyLock) {
                         isUnlocked = true
-                        viewModel.setDecoySafeMode(false)
+                        viewModel.onVaultUnlocked(isDecoy = false)
                     } else if (!isUnlocked && settings.biometricLock && settings.customPin.isBlank() && !hasPromptedBiometric) {
                         hasPromptedBiometric = true
                         triggerBiometricAuth()
                     }
                 }
 
-                if (settings.hasAnyLock && !isUnlocked) {
+                if (!isSettingsLoaded) {
+                    // Neutral cold-start splash until DataStore emits real lock configuration
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(34.dp),
+                            strokeWidth = 3.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (settings.hasAnyLock && !isUnlocked) {
                     VaultLockGate(
                         hasPin = settings.customPin.isNotBlank(),
                         hasBiometric = settings.biometricLock,
                         pinLockoutUntilMs = settings.pinLockoutUntilMs,
+                        pinLockoutElapsedMs = settings.pinLockoutElapsedMs,
                         onSubmitPin = { entered ->
                             // Run 100k-iteration PBKDF2 verification off the main UI thread
                             val matchResult = withContext(Dispatchers.Default) {
@@ -184,8 +204,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                                     if (PinHasher.isLegacyPlaintext(settings.customPin)) {
                                         viewModel.upgradeLegacyPin(isDecoy = false, plaintextPin = entered)
                                     }
-                                    viewModel.setDecoySafeMode(false)
                                     isUnlocked = true
+                                    viewModel.onVaultUnlocked(isDecoy = false)
                                     true
                                 }
                                 "DECOY" -> {
@@ -193,8 +213,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                                     if (PinHasher.isLegacyPlaintext(settings.decoyPin)) {
                                         viewModel.upgradeLegacyPin(isDecoy = true, plaintextPin = entered)
                                     }
-                                    viewModel.setDecoySafeMode(true)
                                     isUnlocked = true
+                                    viewModel.onVaultUnlocked(isDecoy = true)
                                     true
                                 }
                                 else -> {
@@ -289,8 +309,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
             // Fail-closed if a PIN is configured; only bypass when biometric is the sole lock and hardware is unavailable
             if (viewModel.settings.value.customPin.isBlank()) {
-                viewModel.setDecoySafeMode(false)
                 isUnlocked = true
+                viewModel.onVaultUnlocked(isDecoy = false)
             }
             return
         }
@@ -301,8 +321,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    viewModel.setDecoySafeMode(false)
                     isUnlocked = true
+                    viewModel.onVaultUnlocked(isDecoy = false)
                 }
             }
         )
@@ -320,6 +340,7 @@ private fun VaultLockGate(
     hasPin: Boolean,
     hasBiometric: Boolean,
     pinLockoutUntilMs: Long,
+    pinLockoutElapsedMs: Long,
     onSubmitPin: suspend (String) -> Boolean,
     onBiometricClick: () -> Unit
 ) {
@@ -327,13 +348,25 @@ private fun VaultLockGate(
     var pinInput by remember { mutableStateOf("") }
     var wrongPin by remember { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
-    var lockoutSecondsLeft by remember(pinLockoutUntilMs) {
-        mutableIntStateOf(((pinLockoutUntilMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0))
+
+    fun remainingLockoutSeconds(): Int {
+        val wallRemMs = (pinLockoutUntilMs - System.currentTimeMillis()).coerceIn(0L, 60_000L)
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val elapsedRemMs = if (pinLockoutElapsedMs > 0L && pinLockoutElapsedMs > elapsedNow && (pinLockoutElapsedMs - elapsedNow) <= 60_000L) {
+            pinLockoutElapsedMs - elapsedNow
+        } else {
+            0L
+        }
+        return ((maxOf(wallRemMs, elapsedRemMs) + 999L) / 1000L).toInt().coerceAtLeast(0)
     }
 
-    LaunchedEffect(pinLockoutUntilMs) {
+    var lockoutSecondsLeft by remember(pinLockoutUntilMs, pinLockoutElapsedMs) {
+        mutableIntStateOf(remainingLockoutSeconds())
+    }
+
+    LaunchedEffect(pinLockoutUntilMs, pinLockoutElapsedMs) {
         while (true) {
-            val rem = ((pinLockoutUntilMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+            val rem = remainingLockoutSeconds()
             lockoutSecondsLeft = rem
             if (rem <= 0) break
             kotlinx.coroutines.delay(500L)
@@ -931,12 +964,12 @@ private fun R34BrowserRoot(
                     onSetShowWebMode = { viewModel.setShowWebMode(it) },
                     onSetVolumeButtonNav = { viewModel.setVolumeButtonNav(it) },
                     onSetPanicShake = { viewModel.setPanicShakeEnabled(it) },
-                    onSaveVaultPins = { real, decoy -> viewModel.setVaultPins(real, decoy) },
+                    onSaveVaultPins = { real, decoy, keepDecoy -> viewModel.setVaultPins(real, decoy, keepDecoy) },
                     availableUpdate = availableUpdate,
                     updateInstallState = updateInstallState,
                     onCheckGithubUpdate = { viewModel.checkForGithubUpdate() },
-                    onDownloadAndInstallUpdate = { info, ctx -> viewModel.downloadAndInstallUpdate(info, ctx) },
-                    onInstallReadyApk = { file, ctx -> viewModel.launchReadyUpdateInstall(file, ctx) },
+                    onDownloadAndInstallUpdate = { info, _ -> viewModel.downloadAndInstallUpdate(info) },
+                    onInstallReadyApk = { file, _ -> viewModel.launchReadyUpdateInstall(file) },
                     onSetDefaultMinScore = { viewModel.setDefaultMinScore(it) },
                     onExportBackup = { viewModel.exportBackupToUri(it) },
                     onImportBackup = { viewModel.importBackupFromUri(it) },

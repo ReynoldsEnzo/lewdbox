@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,10 +91,13 @@ import com.r34browser.app.data.model.StorageBreakdown
 import com.r34browser.app.data.model.SupportConfig
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.data.prefs.SettingsRepository
+import com.r34browser.app.data.security.PinHasher
 import com.r34browser.app.data.update.UpdateInstallState
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,7 +132,7 @@ fun SettingsScreen(
     onSetShowWebMode: (Boolean) -> Unit,
     onSetVolumeButtonNav: (Boolean) -> Unit,
     onSetPanicShake: (Boolean) -> Unit,
-    onSaveVaultPins: (String, String) -> Unit,
+    onSaveVaultPins: (String, String, Boolean) -> Unit,
     availableUpdate: AppReleaseUpdate?,
     updateInstallState: UpdateInstallState,
     onCheckGithubUpdate: suspend () -> Result<AppReleaseUpdate>,
@@ -143,11 +149,18 @@ fun SettingsScreen(
     val context = LocalContext.current
     var userIdInput by remember(settings.userId) { mutableStateOf(settings.userId) }
     var apiKeyInput by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var showR34ApiKey by remember { mutableStateOf(false) }
     var gelUserIdInput by remember(settings.gelbooruUserId) { mutableStateOf(settings.gelbooruUserId) }
     var gelApiKeyInput by remember(settings.gelbooruApiKey) { mutableStateOf(settings.gelbooruApiKey) }
+    var showGelApiKey by remember { mutableStateOf(false) }
     // Never pre-fill PIN inputs from stored PBKDF2 hashes
     var realPinInput by remember { mutableStateOf("") }
     var decoyPinInput by remember { mutableStateOf("") }
+    // Require current PIN confirmation before modifying/disabling an existing PIN lock
+    var pendingPinConfirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var confirmCurrentPinInput by remember { mutableStateOf("") }
+    var confirmPinError by remember { mutableStateOf(false) }
+    var isVerifyingCurrentPin by remember { mutableStateOf(false) }
     var smartPasteInput by remember { mutableStateOf("") }
     var blacklistInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
@@ -265,6 +278,15 @@ fun SettingsScreen(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
                     label = { Text("API Key") },
+                    visualTransformation = if (showR34ApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showR34ApiKey = !showR34ApiKey }) {
+                            Icon(
+                                imageVector = if (showR34ApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showR34ApiKey) "Hide API key" else "Show API key"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -360,6 +382,15 @@ fun SettingsScreen(
                     value = gelApiKeyInput,
                     onValueChange = { gelApiKeyInput = it },
                     label = { Text("Gelbooru API Key") },
+                    visualTransformation = if (showGelApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showGelApiKey = !showGelApiKey }) {
+                            Icon(
+                                imageVector = if (showGelApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showGelApiKey) "Hide Gelbooru API key" else "Show Gelbooru API key"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -541,12 +572,14 @@ fun SettingsScreen(
                     checked = settings.useDohDns,
                     onCheckedChange = onSetUseDohDns
                 )
-                ToggleRow(
-                    title = "Biometric / Device Lock",
-                    subtitle = "Require fingerprint or device unlock on app launch",
-                    checked = settings.biometricLock,
-                    onCheckedChange = onSetBiometricLock
-                )
+                if (!isDecoySafeMode) {
+                    ToggleRow(
+                        title = "Biometric / Device Lock",
+                        subtitle = "Require fingerprint or device unlock on app launch",
+                        checked = settings.biometricLock,
+                        onCheckedChange = onSetBiometricLock
+                    )
+                }
                 ToggleRow(
                     title = "Privacy Screen (Recent Apps)",
                     subtitle = "Hide preview in recent apps switcher and block screenshots",
@@ -579,6 +612,81 @@ fun SettingsScreen(
                 )
 
                 if (!isDecoySafeMode) {
+                    pendingPinConfirmAction?.let { (actionLabel, action) ->
+                        AlertDialog(
+                            onDismissRequest = {
+                                if (!isVerifyingCurrentPin) {
+                                    pendingPinConfirmAction = null
+                                    confirmCurrentPinInput = ""
+                                    confirmPinError = false
+                                }
+                            },
+                            title = { Text("Confirm Current PIN") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Enter your current Primary PIN to $actionLabel.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    OutlinedTextField(
+                                        value = confirmCurrentPinInput,
+                                        onValueChange = {
+                                            if (it.length <= 8 && it.all(Char::isDigit)) {
+                                                confirmCurrentPinInput = it
+                                                confirmPinError = false
+                                            }
+                                        },
+                                        label = { Text("Current Primary PIN") },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                        isError = confirmPinError,
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (confirmPinError) {
+                                        Text("Incorrect PIN", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    enabled = !isVerifyingCurrentPin && confirmCurrentPinInput.isNotBlank(),
+                                    onClick = {
+                                        val candidate = confirmCurrentPinInput
+                                        isVerifyingCurrentPin = true
+                                        scope.launch {
+                                            val valid = withContext(Dispatchers.Default) {
+                                                PinHasher.verifyPin(candidate, settings.customPin)
+                                            }
+                                            isVerifyingCurrentPin = false
+                                            if (valid) {
+                                                action()
+                                                pendingPinConfirmAction = null
+                                                confirmCurrentPinInput = ""
+                                                confirmPinError = false
+                                            } else {
+                                                confirmPinError = true
+                                                confirmCurrentPinInput = ""
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(if (isVerifyingCurrentPin) "Verifying..." else "Confirm")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    enabled = !isVerifyingCurrentPin,
+                                    onClick = {
+                                        pendingPinConfirmAction = null
+                                        confirmCurrentPinInput = ""
+                                        confirmPinError = false
+                                    }
+                                ) { Text("Cancel") }
+                            }
+                        )
+                    }
+
                     Text(
                         "Double-PIN Vault (Optional)",
                         style = MaterialTheme.typography.labelMedium,
@@ -586,7 +694,7 @@ fun SettingsScreen(
                     )
                     Text(
                         if (settings.customPin.isNotBlank()) {
-                            "PIN lock is active (stored as salted PBKDF2 hash). Enter new PINs below to update, or tap Disable."
+                            "PIN lock is active (salted PBKDF2). Leave Decoy blank to keep your existing Decoy PIN."
                         } else {
                             "Set a primary PIN, plus an optional decoy PIN that opens an empty SFW (Safe) session."
                         },
@@ -606,7 +714,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = decoyPinInput,
                             onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
-                            label = { Text(if (settings.decoyPin.isNotBlank()) "New Decoy PIN" else "Decoy PIN (Safe)") },
+                            label = { Text(if (settings.decoyPin.isNotBlank()) "New Decoy (keep)" else "Decoy PIN (Safe)") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
@@ -617,9 +725,19 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = {
                                 if (realPinInput.isNotBlank()) {
-                                    onSaveVaultPins(realPinInput, decoyPinInput)
-                                    realPinInput = ""
-                                    decoyPinInput = ""
+                                    val newReal = realPinInput
+                                    val newDecoy = decoyPinInput
+                                    val keepDecoy = settings.decoyPin.isNotBlank() && newDecoy.isBlank()
+                                    val applySave = {
+                                        onSaveVaultPins(newReal, newDecoy, keepDecoy)
+                                        realPinInput = ""
+                                        decoyPinInput = ""
+                                    }
+                                    if (settings.customPin.isNotBlank()) {
+                                        pendingPinConfirmAction = "update your vault PINs" to applySave
+                                    } else {
+                                        applySave()
+                                    }
                                 }
                             },
                             enabled = realPinInput.isNotBlank(),
@@ -631,9 +749,11 @@ fun SettingsScreen(
                         if (settings.customPin.isNotBlank()) {
                             OutlinedButton(
                                 onClick = {
-                                    onSaveVaultPins("", "")
-                                    realPinInput = ""
-                                    decoyPinInput = ""
+                                    pendingPinConfirmAction = "disable the PIN lock" to {
+                                        onSaveVaultPins("", "", false)
+                                        realPinInput = ""
+                                        decoyPinInput = ""
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
@@ -1073,40 +1193,44 @@ fun SettingsScreen(
                     ) {
                         Text("Clear Cache", fontSize = 11.sp, maxLines = 1)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            confirmCleanupAction = "delete the 10 largest downloaded files" to onDeleteLargestDownloads
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text("Del. 10 Largest", fontSize = 11.sp, maxLines = 1)
+                    if (!isDecoySafeMode) {
+                        OutlinedButton(
+                            onClick = {
+                                confirmCleanupAction = "delete the 10 largest downloaded files" to onDeleteLargestDownloads
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text("Del. 10 Largest", fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            confirmCleanupAction = "delete downloads older than 30 days" to onDeleteOldDownloads
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                if (!isDecoySafeMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Clean > 30d", fontSize = 11.sp, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            confirmCleanupAction = "delete all offline manga chapters" to onClearAllOfflineDoujins
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text("Clear Manga", fontSize = 11.sp, maxLines = 1)
+                        OutlinedButton(
+                            onClick = {
+                                confirmCleanupAction = "delete downloads older than 30 days" to onDeleteOldDownloads
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text("Clean > 30d", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                confirmCleanupAction = "delete all offline manga chapters" to onClearAllOfflineDoujins
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text("Clear Manga", fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                 }
             }

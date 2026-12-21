@@ -2,6 +2,7 @@ package com.r34browser.app.data.api
 
 import android.util.Xml
 import android.webkit.CookieManager
+import com.r34browser.app.BuildConfig
 import com.r34browser.app.data.model.ApiPostDto
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.Post
@@ -37,28 +38,35 @@ class CloudflareChallengeException(val targetUrl: String, message: String) : IOE
 object NetworkConfig {
     const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-    const val E621_USER_AGENT = "LewdBox/2.4 (Android; Open-Source Client)"
-    const val REDDIT_USER_AGENT = "android:com.r34browser.app:v2.1.0 (by /u/r34browser)"
+    val E621_USER_AGENT: String = "LewdBox/${BuildConfig.VERSION_NAME} (Android; Open-Source Client)"
+    val REDDIT_USER_AGENT: String = "android:com.r34browser.app:v${BuildConfig.VERSION_NAME} (by /u/r34browser)"
     const val REFERER = "https://rule34.xxx/"
 
-    internal fun refererForHost(host: String): String? = when {
-        host == "rule34.xxx" || host.endsWith(".rule34.xxx") -> REFERER
-        host.contains("redgifs.com") -> "https://www.redgifs.com/"
-        host.contains("reddit.com") || host.contains("redd.it") -> "https://www.reddit.com/"
-        host.contains("donmai.us") || host.contains("danbooru") -> "https://danbooru.donmai.us/"
-        host.contains("yande.re") -> "https://yande.re/"
-        host.contains("konachan.com") -> "https://konachan.com/"
-        host.contains("e621.net") -> "https://e621.net/"
-        host.contains("xbooru.com") -> "https://xbooru.com/"
-        host.contains("gelbooru.com") -> "https://gelbooru.com/"
-        host.contains("nhentai.net") -> "https://nhentai.net/"
-        host.contains("hentaifox.com") -> "https://hentaifox.com/"
-        host.contains("imhentai.xxx") -> "https://imhentai.xxx/"
-        host.contains("gold-usergeneratedcontent.net") || host.contains("hitomi.la") -> "https://hitomi.la/"
-        host.contains("kemono.cr") || host.contains("kemono.su") -> "https://kemono.cr/"
-        host.contains("coomer.st") || host.contains("coomer.su") -> "https://coomer.st/"
-        host.contains("e-hentai.org") || host.contains("hath.network") -> "https://e-hentai.org/"
-        else -> null
+    private fun matchesDomain(host: String, domain: String): Boolean {
+        return host == domain || host.endsWith(".$domain")
+    }
+
+    internal fun refererForHost(host: String): String? {
+        val clean = host.trim().lowercase().trimEnd('.')
+        return when {
+            matchesDomain(clean, "rule34.xxx") -> REFERER
+            matchesDomain(clean, "redgifs.com") -> "https://www.redgifs.com/"
+            matchesDomain(clean, "reddit.com") || matchesDomain(clean, "redd.it") -> "https://www.reddit.com/"
+            matchesDomain(clean, "donmai.us") || matchesDomain(clean, "danbooru.me") -> "https://danbooru.donmai.us/"
+            matchesDomain(clean, "yande.re") -> "https://yande.re/"
+            matchesDomain(clean, "konachan.com") || matchesDomain(clean, "konachan.net") -> "https://konachan.com/"
+            matchesDomain(clean, "e621.net") -> "https://e621.net/"
+            matchesDomain(clean, "xbooru.com") -> "https://xbooru.com/"
+            matchesDomain(clean, "gelbooru.com") -> "https://gelbooru.com/"
+            matchesDomain(clean, "nhentai.net") -> "https://nhentai.net/"
+            matchesDomain(clean, "hentaifox.com") -> "https://hentaifox.com/"
+            matchesDomain(clean, "imhentai.xxx") -> "https://imhentai.xxx/"
+            matchesDomain(clean, "gold-usergeneratedcontent.net") || matchesDomain(clean, "hitomi.la") -> "https://hitomi.la/"
+            matchesDomain(clean, "kemono.cr") || matchesDomain(clean, "kemono.su") -> "https://kemono.cr/"
+            matchesDomain(clean, "coomer.st") || matchesDomain(clean, "coomer.su") -> "https://coomer.st/"
+            matchesDomain(clean, "e-hentai.org") || matchesDomain(clean, "hath.network") || matchesDomain(clean, "ehgt.org") -> "https://e-hentai.org/"
+            else -> null
+        }
     }
 
     fun createOkHttpClient(): OkHttpClient {

@@ -83,6 +83,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -188,6 +189,7 @@ fun ReelsScreen(
 
                 VerticalPager(
                     state = pagerState,
+                    key = { idx -> "${state.videos[idx].booruSource.name}_${state.videos[idx].id}" },
                     beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize()
                 ) { pageIdx ->
@@ -306,8 +308,9 @@ private fun ReelVideoItem(
     val currentIsActive by rememberUpdatedState(isActive)
 
     val exoPlayer = remember(post.id) {
+        val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttpClient))
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(okHttpClient)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -404,6 +407,11 @@ private fun ReelVideoItem(
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     keepScreenOn = true
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
                 }
             },
             modifier = Modifier.fillMaxSize()

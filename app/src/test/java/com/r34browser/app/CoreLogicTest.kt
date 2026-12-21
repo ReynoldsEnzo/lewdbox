@@ -63,8 +63,15 @@ class CoreLogicTest {
     fun networkConfig_doesNotLeakRule34RefererToThirdPartyHosts() {
         assertNull(NetworkConfig.refererForHost("api.github.com"))
         assertNull(NetworkConfig.refererForHost("example.org"))
+        // Reject lookalike / substring spoofed domains
+        assertNull(NetworkConfig.refererForHost("evil-danbooru.com"))
+        assertNull(NetworkConfig.refererForHost("redgifs.com.evil.org"))
+        assertNull(NetworkConfig.refererForHost("mye621.net"))
+        assertNull(NetworkConfig.refererForHost("fake-rule34.xxx"))
+
         assertEquals("https://rule34.xxx/", NetworkConfig.refererForHost("rule34.xxx"))
         assertEquals("https://rule34.xxx/", NetworkConfig.refererForHost("wimg.rule34.xxx"))
+        assertEquals("https://danbooru.donmai.us/", NetworkConfig.refererForHost("cdn.donmai.us"))
         assertEquals("https://hitomi.la/", NetworkConfig.refererForHost("ltn.gold-usergeneratedcontent.net"))
     }
 

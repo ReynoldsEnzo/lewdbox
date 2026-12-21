@@ -12,16 +12,18 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetAddress
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * Lightweight, dependency-free DNS-over-HTTPS (DoH) resolver using direct IP endpoints
- * (Cloudflare 1.1.1.1 / 1.0.0.1 and Google 8.8.8.8) so ISP DNS blocks/sinkholes
+ * (Cloudflare 1.1.1.1 and Google 8.8.8.8) so ISP DNS blocks/sinkholes
  * that cause "Unable to parse TLS packet header" are cleanly bypassed.
  *
- * Includes per-host request coalescing (prevents thundering herd), TTL-aware bounded caching,
- * and IPv6 (AAAA) fallback for IPv6-only mobile networks.
+ * Includes per-host request coalescing, TTL-aware bounded caching,
+ * and parallel A + AAAA resolution so both IPv4 and IPv6-only mobile networks work seamlessly.
  */
 object DohDns : Dns {
     @Volatile
@@ -44,6 +46,9 @@ object DohDns : Dns {
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val hostLocks = ConcurrentHashMap<String, Any>()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val parallelPool = Executors.newCachedThreadPool { r ->
+        Thread(r, "DohDns-Resolver").apply { isDaemon = true }
+    }
 
     private val bootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -86,20 +91,14 @@ object DohDns : Dns {
                 }
             }
 
-            // Try Cloudflare 1.1.1.1 -> Google 8.8.8.8 via direct HTTPS IP (capped latency before system fallback)
+            // Try Cloudflare 1.1.1.1 -> Google 8.8.8.8 via direct HTTPS IP (A + AAAA queried in parallel)
             val endpoints = listOf(
                 "https://1.1.1.1/dns-query",
                 "https://8.8.8.8/resolve"
             )
 
             for (endpoint in endpoints) {
-                val ipv4 = resolveViaJsonDoh(endpoint, cleanHost, recordType = "A", expectedNumericType = 1)
-                val resolved = if (ipv4 != null && ipv4.addresses.isNotEmpty()) {
-                    ipv4
-                } else {
-                    // Fallback to IPv6 (AAAA) for IPv6-only networks/hosts
-                    resolveViaJsonDoh(endpoint, cleanHost, recordType = "AAAA", expectedNumericType = 28)
-                }
+                val resolved = resolveDualStackParallel(endpoint, cleanHost)
                 if (resolved != null && resolved.addresses.isNotEmpty()) {
                     if (cache.size >= MAX_CACHE_ENTRIES) {
                         val expired = cache.entries.filter { it.value.expiresAtMs <= freshNow }.map { it.key }
@@ -117,6 +116,24 @@ object DohDns : Dns {
         }
 
         return Dns.SYSTEM.lookup(hostname)
+    }
+
+    private fun resolveDualStackParallel(endpoint: String, hostname: String): DohAnswer? {
+        val v4Future = parallelPool.submit(Callable {
+            resolveViaJsonDoh(endpoint, hostname, recordType = "A", expectedNumericType = 1)
+        })
+        val v6Future = parallelPool.submit(Callable {
+            resolveViaJsonDoh(endpoint, hostname, recordType = "AAAA", expectedNumericType = 28)
+        })
+        val ipv4 = runCatching { v4Future.get(3, TimeUnit.SECONDS) }.getOrNull()
+        val ipv6 = runCatching { v6Future.get(3, TimeUnit.SECONDS) }.getOrNull()
+        val combined = buildList {
+            ipv4?.addresses?.let { addAll(it) }
+            ipv6?.addresses?.let { addAll(it) }
+        }
+        if (combined.isEmpty()) return null
+        val ttl = listOfNotNull(ipv4?.ttlSeconds, ipv6?.ttlSeconds).minOrNull() ?: MAX_TTL_SECONDS
+        return DohAnswer(combined, ttl)
     }
 
     private fun resolveViaJsonDoh(

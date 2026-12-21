@@ -162,7 +162,8 @@ private suspend fun ensureComicFile(
     if (!dir.exists()) dir.mkdirs()
 
     val ext = post.fileUrl.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
-    val target = File(dir, "comic_${post.id}.$ext")
+    val cacheKey = "${post.booruSource.name.lowercase()}_${post.id}"
+    val target = File(dir, "comic_$cacheKey.$ext")
     if (target.exists() && target.length() > 1024L) {
         target.setLastModified(System.currentTimeMillis())
         onProgress(1f)
@@ -175,7 +176,7 @@ private suspend fun ensureComicFile(
         ?.drop(15)
         ?.forEach { it.delete() }
 
-    val tmp = File(dir, "comic_${post.id}.tmp")
+    val tmp = File(dir, "comic_$cacheKey.tmp")
     val req = Request.Builder().url(post.fileUrl).get().build()
     okHttpClient.newCall(req).execute().use { res ->
         if (!res.isSuccessful) throw IOException("HTTP ${res.code}")

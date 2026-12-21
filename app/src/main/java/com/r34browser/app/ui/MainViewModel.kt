@@ -155,6 +155,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
+    private val _isSettingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
+    private var hasBootstrappedSession = false
+
     private val _exploreState = MutableStateFlow(ExploreUiState())
     val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
 
@@ -298,20 +302,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val initial = settingsRepo.settingsFlow.first()
             DohDns.enabled = initial.useDohDns
-            loadPosts(reset = true)
-            refreshCacheSize()
-            syncExistingDownloads()
-            // Silent background check for a newer GitHub Release on startup
-            appUpdater.checkForUpdate(BuildConfig.VERSION_NAME).onSuccess { info ->
-                _availableUpdate.value = info
-                if (info.isNewer) {
-                    _snackbarEvents.tryEmit("Update ${info.tagName} available! Open Settings → App Updates.")
-                }
+            _isSettingsLoaded.value = true
+            // Only fetch network feeds & check updates immediately when no vault lock is configured.
+            // When locked, wait until MainActivity confirms unlock via onVaultUnlocked().
+            if (!initial.hasAnyLock) {
+                bootstrapSession(isDecoy = false)
             }
         }
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { s ->
                 DohDns.enabled = s.useDohDns
+            }
+        }
+    }
+
+    fun onVaultUnlocked(isDecoy: Boolean) {
+        setDecoySafeMode(isDecoy)
+        if (!hasBootstrappedSession) {
+            bootstrapSession(isDecoy = isDecoy)
+        }
+    }
+
+    private fun bootstrapSession(isDecoy: Boolean) {
+        if (hasBootstrappedSession) return
+        hasBootstrappedSession = true
+        viewModelScope.launch {
+            if (!isDecoy) {
+                loadPosts(reset = true)
+                syncExistingDownloads()
+            }
+            refreshCacheSize()
+            appUpdater.checkForUpdate(BuildConfig.VERSION_NAME).onSuccess { info ->
+                _availableUpdate.value = info
+                if (info.isNewer && !isDecoy) {
+                    _snackbarEvents.tryEmit("Update ${info.tagName} available! Open Settings → App Updates.")
+                }
             }
         }
     }
@@ -322,13 +347,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val parts = mutableListOf<String>()
         parts.addAll(state.queryTags.filter { it.isNotBlank() })
 
-        // Decoy vault safe mode strips any user-entered rating override and strictly enforces rating:safe
+        // Decoy vault safe mode strips any user-entered rating override and prepends rating:safe
+        // at index 0 so even 2-tag APIs (Danbooru) NEVER drop rating:safe during take(2).
         if (_isDecoySafeMode.value) {
             parts.removeAll { token ->
                 val lower = token.lowercase().removePrefix("-")
                 lower.startsWith("rating:")
             }
-            parts.add("rating:safe")
+            parts.add(0, "rating:safe")
         }
 
         // Danbooru anonymous only allows max 2 tags, so don't append blacklist/extra modifiers when on Danbooru
@@ -453,13 +479,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val existingIds = prev.posts.map { it.id }.toHashSet()
                         prev.posts + fetched.filterNot { existingIds.contains(it.id) }
                     }
+                    val isSparseFilteredSource = currentSettings.activeBooru in setOf(
+                        BooruSource.REDDIT,
+                        BooruSource.KEMONO,
+                        BooruSource.COOMER
+                    )
                     prev.copy(
                         posts = merged,
                         currentPage = nextPage,
                         isLoading = false,
                         isRefreshing = false,
                         isLoadingMore = false,
-                        endReached = fetched.size < 15,
+                        endReached = if (isSparseFilteredSource) fetched.isEmpty() else fetched.size < 15,
                         errorMessage = null,
                         needsApiAuth = false
                     )
@@ -594,6 +625,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleCrossSearch(enabled: Boolean? = null) {
         val target = enabled ?: !_exploreState.value.isCrossSearch
+        if (target && _isDecoySafeMode.value) {
+            _snackbarEvents.tryEmit("Cross-Search is unavailable in Safe Mode")
+            return
+        }
         if (_exploreState.value.isCrossSearch == target) return
         _exploreState.update { it.copy(isCrossSearch = target, posts = emptyList(), endReached = false) }
         _snackbarEvents.tryEmit(
@@ -674,6 +709,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setActiveBooru(source: BooruSource) {
+        if (_isDecoySafeMode.value && source in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)) {
+            _snackbarEvents.tryEmit("${source.label} is unavailable in Safe Mode")
+            return
+        }
         if (settings.value.activeBooru == source && !_exploreState.value.isCrossSearch) return
         viewModelScope.launch {
             settingsRepo.setActiveBooru(source)
@@ -715,9 +754,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reelsFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
             val s = settingsRepo.settingsFlow.first()
+            val effectiveBooru = if (_isDecoySafeMode.value &&
+                s.activeBooru in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)
+            ) {
+                BooruSource.RULE34
+            } else {
+                s.activeBooru
+            }
             _reelsState.update {
                 it.copy(
-                    title = "Reels ${s.activeBooru.shortLabel}",
+                    title = "Reels ${effectiveBooru.shortLabel}",
                     isCustomPlaylist = false,
                     isLoading = reset,
                     isLoadingMore = !reset,
@@ -725,7 +771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val fetched = when (s.activeBooru) {
+                val fetched = when (effectiveBooru) {
                     BooruSource.REDGIFS -> redGifsApi.fetchPosts(
                         query = _exploreState.value.displayQuery,
                         sortMode = _exploreState.value.sortMode,
@@ -740,7 +786,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         videosOnly = true
                     )
                     BooruSource.KEMONO, BooruSource.COOMER -> kemonoApi.fetchPosts(
-                        source = s.activeBooru,
+                        source = effectiveBooru,
                         query = _exploreState.value.displayQuery,
                         sortMode = _exploreState.value.sortMode,
                         mediaFilter = MediaFilter.VIDEOS,
@@ -748,19 +794,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     else -> {
                         val baseTags = _exploreState.value.queryTags.toMutableList()
-                        val videoTag = if (s.activeBooru == BooruSource.E621) "type:webm" else "video"
-                        if (baseTags.none { it.equals(videoTag, ignoreCase = true) }) {
-                            baseTags.add(videoTag)
+                        val videoTag = if (effectiveBooru == BooruSource.E621) "type:webm" else "video"
+                        if (_isDecoySafeMode.value) {
+                            baseTags.removeAll { it.lowercase().removePrefix("-").startsWith("rating:") }
+                            baseTags.add(0, "rating:safe")
                         }
-                        if (s.activeBooru != BooruSource.DANBOORU) {
+                        if (baseTags.none { it.equals(videoTag, ignoreCase = true) }) {
+                            baseTags.add(if (_isDecoySafeMode.value && effectiveBooru == BooruSource.DANBOORU) 1 else baseTags.size, videoTag)
+                        }
+                        val finalTags = if (effectiveBooru == BooruSource.DANBOORU) {
+                            baseTags.take(2)
+                        } else {
                             s.blacklist.forEach { b ->
                                 val neg = "-${b.removePrefix("-")}"
                                 if (baseTags.none { it.equals(neg, ignoreCase = true) }) baseTags.add(neg)
                             }
+                            baseTags
                         }
                         api.fetchPostsForSource(
-                            source = s.activeBooru,
-                            tags = baseTags.joinToString(" "),
+                            source = effectiveBooru,
+                            tags = finalTags.joinToString(" "),
                             page = nextPage,
                             limit = 35,
                             r34UserId = s.userId,
@@ -843,6 +896,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFollowCreator(source: BooruSource, query: String, label: String) {
+        if (_isDecoySafeMode.value) return
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return
         val key = "${source.name}:${cleanQuery.lowercase()}"
@@ -880,6 +934,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteFollowedCreator(key: String) = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
         dao.deleteFollowedCreator(key)
     }
 
@@ -912,7 +967,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return res
     }
 
-    fun downloadAndInstallUpdate(update: AppReleaseUpdate, activityContext: android.content.Context) {
+    fun downloadAndInstallUpdate(update: AppReleaseUpdate) {
         if (_updateInstallState.value is UpdateInstallState.Downloading ||
             _updateInstallState.value is UpdateInstallState.Verifying
         ) return
@@ -921,7 +976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _updateInstallState.value = st
             }
             res.onSuccess { (apkFile, shaVerified) ->
-                val outcome = appUpdater.launchApkInstaller(activityContext, apkFile)
+                val outcome = appUpdater.launchApkInstaller(app, apkFile)
                 when (outcome) {
                     InstallLaunchOutcome.LAUNCHED -> {
                         _snackbarEvents.tryEmit(
@@ -939,13 +994,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun launchReadyUpdateInstall(apkFile: File, activityContext: android.content.Context) {
+    fun launchReadyUpdateInstall(apkFile: File) {
         if (!apkFile.exists()) {
             _updateInstallState.value = UpdateInstallState.Idle
             _snackbarEvents.tryEmit("Cached APK expired — tap Download & Install again.")
             return
         }
-        val outcome = appUpdater.launchApkInstaller(activityContext, apkFile)
+        val outcome = appUpdater.launchApkInstaller(app, apkFile)
         if (outcome == InstallLaunchOutcome.NEEDS_PERMISSION) {
             _snackbarEvents.tryEmit("Enable 'Allow from this source', then return and tap Install Now.")
         }
@@ -1144,6 +1199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadDoujinOffline(detail: DoujinDetail) {
+        if (_isDecoySafeMode.value) return
         val key = detail.summary.uniqueKey
         if (_activeDownloadTasks.value.containsKey(key)) return
 
@@ -1152,23 +1208,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _activeDownloadTasks.update {
                 it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), 0, detail.pages.size))
             }
-            val res = downloader.downloadDoujin(detail, doujinApi) { current, total ->
-                _activeDownloadTasks.update {
-                    it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), current, total))
+            try {
+                val res = downloader.downloadDoujin(detail, doujinApi) { current, total ->
+                    _activeDownloadTasks.update {
+                        it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), current, total))
+                    }
                 }
-            }
-            _activeDownloadTasks.update { it - key }
-
-            res.onSuccess { entity ->
-                dao.upsertDownloadedDoujin(entity)
-                _snackbarEvents.tryEmit("Downloaded manga offline (${entity.pageCount} pages)!")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit("Manga download error: ${err.message}")
+                res.onSuccess { entity ->
+                    dao.upsertDownloadedDoujin(entity)
+                    _snackbarEvents.tryEmit("Downloaded manga offline (${entity.pageCount} pages)!")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit("Manga download error: ${err.message}")
+                }
+            } finally {
+                _activeDownloadTasks.update { it - key }
             }
         }
     }
 
     fun deleteOfflineDoujin(entity: DownloadedDoujinEntity) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             downloader.deleteOfflineDoujin(entity)
             dao.deleteDownloadedDoujin(entity.uniqueKey)
@@ -1366,13 +1425,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isDecoySafeMode.value || post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
         viewModelScope.launch {
             _downloadingPostIds.update { it + post.id }
-            val result = downloader.downloadPost(post, settings.value.hideFromGallery)
-            _downloadingPostIds.update { it - post.id }
-            result.onSuccess { outcome ->
-                dao.upsertDownloadedMedia(outcome.entity)
-                _snackbarEvents.tryEmit(outcome.message)
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit("Download error: ${err.message}")
+            try {
+                val result = downloader.downloadPost(post, settings.value.hideFromGallery)
+                result.onSuccess { outcome ->
+                    dao.upsertDownloadedMedia(outcome.entity)
+                    _snackbarEvents.tryEmit(outcome.message)
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit("Download error: ${err.message}")
+                }
+            } finally {
+                _downloadingPostIds.update { it - post.id }
             }
         }
     }
@@ -1391,31 +1453,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val okCount = AtomicInteger(0)
             val completedCount = AtomicInteger(0)
             val sem = Semaphore(permits = 3)
-            coroutineScope {
-                targets.map { post ->
-                    async {
-                        sem.withPermit {
-                            _downloadingPostIds.update { it + post.id }
-                            val res = downloader.downloadPost(post, hideFromGallery)
-                            _downloadingPostIds.update { it - post.id }
-                            res.onSuccess { outcome ->
-                                dao.upsertDownloadedMedia(outcome.entity)
-                                okCount.incrementAndGet()
-                            }
-                            val done = completedCount.incrementAndGet()
-                            _activeDownloadTasks.update {
-                                it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", done, targets.size))
+            try {
+                coroutineScope {
+                    targets.map { post ->
+                        async {
+                            sem.withPermit {
+                                _downloadingPostIds.update { it + post.id }
+                                try {
+                                    val res = downloader.downloadPost(post, hideFromGallery)
+                                    res.onSuccess { outcome ->
+                                        dao.upsertDownloadedMedia(outcome.entity)
+                                        okCount.incrementAndGet()
+                                    }
+                                } finally {
+                                    _downloadingPostIds.update { it - post.id }
+                                }
+                                val done = completedCount.incrementAndGet()
+                                _activeDownloadTasks.update {
+                                    it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", done, targets.size))
+                                }
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+                _snackbarEvents.tryEmit("Downloaded ${okCount.get()} / ${targets.size} file(s)")
+            } finally {
+                _activeDownloadTasks.update { it - batchKey }
             }
-            _activeDownloadTasks.update { it - batchKey }
-            _snackbarEvents.tryEmit("Downloaded ${okCount.get()} / ${targets.size} file(s)")
         }
     }
 
     fun syncExistingDownloads() {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val existingIds = dao.observeDownloadedMediaIds().first().toHashSet()
             val discovered = downloader.discoverExistingDownloads()
@@ -1428,6 +1497,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteDownloadedPost(post: Post) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val entity = dao.getDownloadedMediaById(post.id)
             if (entity != null) {
@@ -1454,6 +1524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCollection(collectionId: Long) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             dao.deleteCollection(collectionId)
             _snackbarEvents.tryEmit("Collection deleted")
@@ -1488,13 +1559,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteSavedSearch(id: Long) = viewModelScope.launch { dao.deleteSavedSearch(id) }
-    fun deleteSearchHistoryItem(query: String) = viewModelScope.launch { dao.deleteSearchHistoryItem(query) }
+    fun deleteSavedSearch(id: Long) = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
+        dao.deleteSavedSearch(id)
+    }
+    fun deleteSearchHistoryItem(query: String) = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
+        dao.deleteSearchHistoryItem(query)
+    }
     fun clearSearchHistory() = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
         dao.clearSearchHistory()
         _snackbarEvents.tryEmit("Search history cleared")
     }
     fun clearViewHistory() = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
         dao.clearViewHistory()
         _snackbarEvents.tryEmit("Viewing history cleared")
     }
@@ -1503,6 +1582,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         downloader.prepareShareableMedia(post)
 
     fun importRule34AccountFavorites() {
+        if (_isDecoySafeMode.value) return
         val currentSettings = settings.value
         val uid = currentSettings.userId.trim()
         if (uid.isBlank() || currentSettings.apiKey.isBlank()) {
@@ -1516,7 +1596,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarEvents.tryEmit("Importing favorites from account #$uid...")
             var totalImported = 0
             try {
-                for (page in 0 until 4) {
+                for (page in 0 until 20) {
                     val batch = api.fetchPosts(
                         tags = "fav:$uid",
                         page = page,
@@ -1545,6 +1625,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Export / Import Backup
     fun exportBackupToUri(uri: Uri) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             runCatching {
                 val jsonString = backupManager.exportToJson()
@@ -1562,6 +1643,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importBackupFromUri(uri: Uri) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             runCatching {
                 val content = withContext(Dispatchers.IO) {
@@ -1580,6 +1662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Settings mutations
     fun saveApiCredentials(userId: String, apiKey: String, reloadAfter: Boolean = true) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             settingsRepo.setApiCredentials(userId, apiKey)
             _snackbarEvents.tryEmit("Rule34 credentials saved")
@@ -1590,6 +1673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveGelbooruCredentials(userId: String, apiKey: String) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             settingsRepo.setGelbooruCredentials(userId, apiKey)
             _snackbarEvents.tryEmit("Gelbooru credentials saved")
@@ -1623,14 +1707,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoPlayVideos(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoPlayVideos(enabled) }
     fun setMuteVideosByDefault(enabled: Boolean) = viewModelScope.launch { settingsRepo.setMuteVideosByDefault(enabled) }
     fun setRecordHistory(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRecordHistory(enabled) }
-    fun setBiometricLock(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBiometricLock(enabled) }
+    fun setBiometricLock(enabled: Boolean) = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
+        settingsRepo.setBiometricLock(enabled)
+    }
     fun setPrivacyScreen(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPrivacyScreen(enabled) }
     fun setHideFromGallery(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideFromGallery(enabled) }
     fun setShowWebMode(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowWebMode(enabled) }
     fun setVolumeButtonNav(enabled: Boolean) = viewModelScope.launch { settingsRepo.setVolumeButtonNav(enabled) }
     fun setPanicShakeEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPanicShakeEnabled(enabled) }
-    fun setVaultPins(realPin: String, decoyPin: String) = viewModelScope.launch {
-        settingsRepo.setVaultPins(realPin, decoyPin)
+    fun setVaultPins(realPin: String, decoyPin: String, keepExistingDecoyIfBlank: Boolean = false) = viewModelScope.launch {
+        if (_isDecoySafeMode.value) return@launch
+        settingsRepo.setVaultPins(realPin, decoyPin, keepExistingDecoyIfBlank)
         settingsRepo.clearPinFailures()
         _snackbarEvents.tryEmit(
             if (realPin.isBlank()) "PIN lock disabled" else "PIN codes saved"
@@ -1662,6 +1750,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteLargestDownloads(limit: Int = 10) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val largest = downloadedMedia.value
                 .sortedByDescending { it.fileSizeBytes }
@@ -1681,6 +1770,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteOldDownloads(olderThanDays: Int = 30) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val cutoff = System.currentTimeMillis() - olderThanDays * 24L * 60L * 60L * 1000L
             val oldItems = downloadedMedia.value.filter { it.downloadedAt in 1L..cutoff }
@@ -1697,6 +1787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllOfflineDoujins() {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val all = downloadedDoujins.value
             if (all.isEmpty()) {

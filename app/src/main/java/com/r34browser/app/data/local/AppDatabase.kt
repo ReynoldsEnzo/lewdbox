@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FollowedCreatorEntity::class
     ],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun appDao(): AppDao

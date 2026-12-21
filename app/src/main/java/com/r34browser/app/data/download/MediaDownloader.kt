@@ -56,7 +56,7 @@ class MediaDownloader(
     }
 
     suspend fun downloadPost(post: Post, hideFromGallery: Boolean): Result<DownloadOutcome> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val rawUrl = post.fileUrl
             val url = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
                 post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
@@ -162,8 +162,12 @@ class MediaDownloader(
                     isPrivate = hideFromGallery,
                     fileSizeBytes = fileSize
                 )
-                DownloadOutcome(entity = entity, message = message)
+                Result.success(DownloadOutcome(entity = entity, message = message))
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -410,7 +414,12 @@ class MediaDownloader(
             val nomedia = File(rootDir, ".nomedia")
             if (!nomedia.exists()) nomedia.createNewFile()
 
-            val folder = File(rootDir, summary.uniqueKey)
+            val safeFolderName = summary.uniqueKey.replace(Regex("[^A-Za-z0-9._\\-]"), "_").ifBlank { "gallery" }
+            val folder = File(rootDir, safeFolderName)
+            val canonicalRoot = rootDir.canonicalPath + File.separator
+            if (!folder.canonicalPath.startsWith(canonicalRoot)) {
+                throw SecurityException("Invalid offline manga folder path")
+            }
             if (!folder.exists()) folder.mkdirs()
 
             val totalPages = detail.pages.size.coerceAtLeast(1)
@@ -515,7 +524,7 @@ class MediaDownloader(
     fun loadOfflineDoujinDetail(entity: DownloadedDoujinEntity): DoujinDetail {
         val folder = File(entity.folderPath)
         val localPages = folder.listFiles()
-            ?.filter { it.isFile && !it.name.startsWith(".") }
+            ?.filter { it.isFile && !it.name.startsWith(".") && !it.name.endsWith(".part", ignoreCase = true) }
             ?.sortedBy { it.name }
             ?.map { Uri.fromFile(it).toString() }
             .orEmpty()
@@ -532,18 +541,18 @@ class MediaDownloader(
     }
 
     suspend fun prepareShareableMedia(post: Post): Result<Pair<Uri, String>> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val authority = "${context.packageName}.fileprovider"
             if (post.isLocalFile) {
                 if (post.fileUrl.startsWith("content://")) {
                     val mime = context.contentResolver.getType(Uri.parse(post.fileUrl)) ?: "image/*"
-                    return@runCatching Uri.parse(post.fileUrl) to mime
+                    return@withContext Result.success(Uri.parse(post.fileUrl) to mime)
                 }
                 val file = File(post.source.removePrefix("file://"))
                 if (!file.exists()) throw IOException("Local file not found")
                 val mime = mimeTypeFromExtension(file.extension)
                 val uri = FileProvider.getUriForFile(context, authority, file)
-                uri to mime
+                Result.success(uri to mime)
             } else {
                 // Reddit HLS (.m3u8) streams cannot be shared as a single media file; fall back to direct MP4 sampleUrl
                 val url = if (post.fileUrl.contains(".m3u8", ignoreCase = true) && post.sampleUrl.isNotBlank()) {
@@ -561,7 +570,7 @@ class MediaDownloader(
                     ?.drop(8)
                     ?.forEach { it.delete() }
 
-                val outFile = File(cacheFolder, "r34_${post.id}.$ext")
+                val outFile = File(cacheFolder, "${post.booruSource.shortLabel.lowercase()}_${post.id}.$ext")
                 if (!outFile.exists() || outFile.length() == 0L) {
                     val req = Request.Builder().url(url).get().build()
                     okHttpClient.newCall(req).execute().use { res ->
@@ -571,8 +580,12 @@ class MediaDownloader(
                     }
                 }
                 val uri = FileProvider.getUriForFile(context, authority, outFile)
-                uri to mime
+                Result.success(uri to mime)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 

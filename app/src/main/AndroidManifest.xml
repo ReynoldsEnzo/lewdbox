@@ -11,6 +11,8 @@
     <application
         android:name=".R34Application"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:enableOnBackInvokedCallback="true"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
@@ -24,7 +26,7 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.R34Browser"
             android:windowSoftInputMode="adjustResize" />
 
