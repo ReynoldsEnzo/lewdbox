@@ -1,5 +1,7 @@
 # R34 Browser (Android)
 
+[![Télécharger l'APK](https://img.shields.io/badge/Télécharger-Dernière%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest)
+
 Client Android natif **100 % gratuit, open-source, sans pub et sans abonnement** multi-sources pour Android (optimisé Samsung Galaxy / écrans AMOLED).
 
 Construit en **Kotlin + Jetpack Compose + Material 3 + Media3 ExoPlayer + Coil + Room**.
