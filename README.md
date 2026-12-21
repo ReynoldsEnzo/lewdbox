@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.3.6)
+## Features (v2.3.7)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
@@ -71,6 +71,16 @@ signing.keyPassword=YOUR_PASSWORD
 
 - **Found a bug?** [Open a Bug Report](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=bug_report.md)
 - **Have an idea or source request?** [Submit a Feature Request](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=feature_request.md)
+
+### Support Development (Crypto Donations)
+
+LewdBox is 100% free, open-source, and ad-free. If you enjoy using it and want to support development:
+
+| Currency | Network | Address |
+| :--- | :--- | :--- |
+| **Bitcoin (BTC)** | SegWit | `bc1qtxk6pn6qwtlek0uzqqlud82hljua7g5kek3cax` |
+| **Ethereum (ETH)** | ERC-20 | `0x1920Ed0CB04A810A042414299045296122af4d8F` |
+| **Monero (XMR)** | Monero | `85aufVs1qm9Lq9xnvJDByxYoNT7Kin9TN4xmE66A58aMPPfmeKD9cAxSECwnYnHgk25jGCnBrdEDYBjBcJxgnzrkMb29HSc` |
 
 ---
 
