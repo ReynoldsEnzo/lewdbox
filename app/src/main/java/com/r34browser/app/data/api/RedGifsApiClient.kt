@@ -129,7 +129,7 @@ class RedGifsApiClient(
         if (clean.isBlank()) return@withContext null
         val now = System.currentTimeMillis()
         resolvedSlugCache[clean]?.let { cached ->
-            if (cached.expiresAtMs > now) return@withContext cached.urls
+            if (cached.expiresAtMs > now) return@withContext cached.pair
             resolvedSlugCache.remove(clean)
         }
 
