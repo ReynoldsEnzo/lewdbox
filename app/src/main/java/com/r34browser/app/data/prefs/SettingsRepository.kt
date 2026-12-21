@@ -29,6 +29,17 @@ data class AppSettings(
     val gelbooruUserId: String = "",
     val gelbooruApiKey: String = "",
     val activeBooru: BooruSource = BooruSource.RULE34,
+    val activeSubreddit: String = "hentai",
+    val savedSubreddits: List<String> = listOf(
+        "hentai",
+        "rule34",
+        "HENTAI_GIF",
+        "nsfwanimegifs",
+        "nsfw",
+        "nsfw_gif",
+        "gonewild",
+        "ecchi"
+    ),
     val activeDoujinSource: DoujinSource = DoujinSource.HENTAIFOX,
     val doujinLanguage: DoujinLanguage = DoujinLanguage.FRENCH,
     val readingMode: ReadingMode = ReadingMode.WEBTOON,
@@ -58,6 +69,8 @@ class SettingsRepository(private val context: Context) {
         val GELBOORU_USER_ID = stringPreferencesKey("gelbooru_user_id")
         val GELBOORU_API_KEY = stringPreferencesKey("gelbooru_api_key")
         val ACTIVE_BOORU = stringPreferencesKey("active_booru")
+        val ACTIVE_SUBREDDIT = stringPreferencesKey("active_subreddit")
+        val SAVED_SUBREDDITS = stringPreferencesKey("saved_subreddits")
         val ACTIVE_DOUJIN_SOURCE = stringPreferencesKey("active_doujin_source")
         val DOUJIN_LANGUAGE = stringPreferencesKey("doujin_language")
         val READING_MODE = stringPreferencesKey("reading_mode")
@@ -89,6 +102,13 @@ class SettingsRepository(private val context: Context) {
         val accentTheme = runCatching { AccentTheme.valueOf(prefs[Keys.ACCENT_THEME] ?: AccentTheme.MINT.name) }
             .getOrDefault(AccentTheme.MINT)
         val activeBooru = BooruSource.fromName(prefs[Keys.ACTIVE_BOORU])
+        val activeSubreddit = prefs[Keys.ACTIVE_SUBREDDIT]?.takeIf { it.isNotBlank() } ?: "hentai"
+        val rawSubs = prefs[Keys.SAVED_SUBREDDITS]
+        val savedSubreddits = if (rawSubs == null) {
+            listOf("hentai", "rule34", "HENTAI_GIF", "nsfwanimegifs", "nsfw", "nsfw_gif", "gonewild", "ecchi")
+        } else {
+            rawSubs.split(Regex("[\\s,]+")).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
+        }
         val activeDoujinSource = DoujinSource.fromName(prefs[Keys.ACTIVE_DOUJIN_SOURCE])
         val doujinLanguage = runCatching {
             DoujinLanguage.valueOf(prefs[Keys.DOUJIN_LANGUAGE] ?: DoujinLanguage.FRENCH.name)
@@ -103,6 +123,8 @@ class SettingsRepository(private val context: Context) {
             gelbooruUserId = prefs[Keys.GELBOORU_USER_ID].orEmpty(),
             gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY].orEmpty(),
             activeBooru = activeBooru,
+            activeSubreddit = activeSubreddit,
+            savedSubreddits = savedSubreddits,
             activeDoujinSource = activeDoujinSource,
             doujinLanguage = doujinLanguage,
             readingMode = readingMode,
@@ -139,6 +161,39 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setActiveBooru(source: BooruSource) {
         context.dataStore.edit { it[Keys.ACTIVE_BOORU] = source.name }
+    }
+
+    suspend fun setActiveSubreddit(subreddit: String) {
+        val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
+        if (clean.isBlank()) return
+        context.dataStore.edit { it[Keys.ACTIVE_SUBREDDIT] = clean }
+    }
+
+    suspend fun addSavedSubreddit(subreddit: String) {
+        val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.SAVED_SUBREDDITS]
+                ?: "hentai rule34 HENTAI_GIF nsfwanimegifs nsfw nsfw_gif gonewild ecchi")
+                .split(Regex("[\\s,]+"))
+                .filter { it.isNotBlank() }
+                .toMutableList()
+            if (current.none { it.equals(clean, ignoreCase = true) }) {
+                current.add(0, clean)
+            }
+            prefs[Keys.SAVED_SUBREDDITS] = current.joinToString(" ")
+            prefs[Keys.ACTIVE_SUBREDDIT] = clean
+        }
+    }
+
+    suspend fun removeSavedSubreddit(subreddit: String) {
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.SAVED_SUBREDDITS]
+                ?: "hentai rule34 HENTAI_GIF nsfwanimegifs nsfw nsfw_gif gonewild ecchi")
+                .split(Regex("[\\s,]+"))
+                .filter { it.isNotBlank() && !it.equals(subreddit, ignoreCase = true) }
+            prefs[Keys.SAVED_SUBREDDITS] = current.joinToString(" ")
+        }
     }
 
     suspend fun setActiveDoujinSource(source: DoujinSource) {

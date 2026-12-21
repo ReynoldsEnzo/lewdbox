@@ -252,6 +252,8 @@ fun WebModeScreen(
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty().lowercase()
                                 val allowed = host.endsWith("rule34.xxx") ||
+                                    host.endsWith("redgifs.com") ||
+                                    host.endsWith("reddit.com") ||
                                     host.endsWith("nhentai.net") ||
                                     host.endsWith("hentaifox.com") ||
                                     host.endsWith("e-hentai.org") ||

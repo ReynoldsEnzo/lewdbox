@@ -335,6 +335,9 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     downloadedIds = downloadedIds,
                     scrollToTopTrigger = exploreScrollToTopTrigger,
                     onSelectBooru = { viewModel.setActiveBooru(it) },
+                    onSelectSubreddit = { viewModel.selectSubreddit(it) },
+                    onAddSubreddit = { viewModel.addSavedSubreddit(it) },
+                    onRemoveSubreddit = { viewModel.removeSavedSubreddit(it) },
                     onOpenReels = {
                         viewModel.loadReels(reset = true)
                         navController.navigate(Routes.REELS)

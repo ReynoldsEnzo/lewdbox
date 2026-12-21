@@ -58,7 +58,7 @@ import java.io.File
 
 data class ExploreUiState(
     val queryTags: List<String> = emptyList(),
-    val sortMode: SortMode = SortMode.RECENT,
+    val sortMode: SortMode = SortMode.TOP_SCORE,
     val mediaFilter: MediaFilter = MediaFilter.ALL,
     val posts: List<Post> = emptyList(),
     val currentPage: Int = 0,
@@ -113,6 +113,8 @@ data class ViewerContext(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as R34Application
     private val api = app.apiClient
+    private val redGifsApi = app.redGifsApiClient
+    private val redditApi = app.redditApiClient
     private val doujinApi = app.doujinApiClient
     private val dao = app.database.appDao()
     private val settingsRepo = app.settingsRepository
@@ -307,17 +309,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
-                val effectiveTags = buildEffectiveTags(_exploreState.value, currentSettings)
-                val fetched = api.fetchPostsForSource(
-                    source = currentSettings.activeBooru,
-                    tags = effectiveTags,
-                    page = nextPage,
-                    limit = 40,
-                    r34UserId = currentSettings.userId,
-                    r34ApiKey = currentSettings.apiKey,
-                    gelbooruUserId = currentSettings.gelbooruUserId,
-                    gelbooruApiKey = currentSettings.gelbooruApiKey
-                )
+                val stateNow = _exploreState.value
+                val fetched = when (currentSettings.activeBooru) {
+                    BooruSource.REDGIFS -> redGifsApi.fetchPosts(
+                        query = stateNow.displayQuery,
+                        sortMode = stateNow.sortMode,
+                        page = nextPage,
+                        count = 30
+                    )
+                    BooruSource.REDDIT -> redditApi.fetchPosts(
+                        subreddit = currentSettings.activeSubreddit,
+                        query = stateNow.displayQuery,
+                        sortMode = stateNow.sortMode,
+                        page = nextPage,
+                        videosOnly = stateNow.mediaFilter == MediaFilter.VIDEOS
+                    )
+                    else -> {
+                        val effectiveTags = buildEffectiveTags(stateNow, currentSettings)
+                        api.fetchPostsForSource(
+                            source = currentSettings.activeBooru,
+                            tags = effectiveTags,
+                            page = nextPage,
+                            limit = 40,
+                            r34UserId = currentSettings.userId,
+                            r34ApiKey = currentSettings.apiKey,
+                            gelbooruUserId = currentSettings.gelbooruUserId,
+                            gelbooruApiKey = currentSettings.gelbooruApiKey
+                        )
+                    }
+                }
 
                 // Pre-populate tag categories if provided by Danbooru or e621
                 val preloadedCats = mutableMapOf<String, TagCategory>()
@@ -378,8 +398,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.setActiveBooru(source)
             delay(80)
-            _exploreState.update { it.copy(posts = emptyList(), endReached = false) }
+            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
+        }
+    }
+
+    fun selectSubreddit(subreddit: String) {
+        viewModelScope.launch {
+            settingsRepo.setActiveSubreddit(subreddit)
+            delay(60)
+            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            loadPosts(reset = true)
+        }
+    }
+
+    fun addSavedSubreddit(subreddit: String) {
+        viewModelScope.launch {
+            settingsRepo.addSavedSubreddit(subreddit)
+            delay(60)
+            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            loadPosts(reset = true)
+            _snackbarEvents.tryEmit("Subreddit r/${subreddit.trim().removePrefix("r/")} ajouté")
+        }
+    }
+
+    fun removeSavedSubreddit(subreddit: String) {
+        viewModelScope.launch {
+            settingsRepo.removeSavedSubreddit(subreddit)
         }
     }
 
@@ -401,27 +446,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val baseTags = _exploreState.value.queryTags.toMutableList()
-                val videoTag = if (s.activeBooru == BooruSource.E621) "type:webm" else "video"
-                if (baseTags.none { it.equals(videoTag, ignoreCase = true) }) {
-                    baseTags.add(videoTag)
-                }
-                if (s.activeBooru != BooruSource.DANBOORU) {
-                    s.blacklist.forEach { b ->
-                        val neg = "-${b.removePrefix("-")}"
-                        if (baseTags.none { it.equals(neg, ignoreCase = true) }) baseTags.add(neg)
+                val fetched = when (s.activeBooru) {
+                    BooruSource.REDGIFS -> redGifsApi.fetchPosts(
+                        query = _exploreState.value.displayQuery,
+                        sortMode = _exploreState.value.sortMode,
+                        page = nextPage,
+                        count = 30
+                    )
+                    BooruSource.REDDIT -> redditApi.fetchPosts(
+                        subreddit = s.activeSubreddit,
+                        query = _exploreState.value.displayQuery,
+                        sortMode = _exploreState.value.sortMode,
+                        page = nextPage,
+                        videosOnly = true
+                    )
+                    else -> {
+                        val baseTags = _exploreState.value.queryTags.toMutableList()
+                        val videoTag = if (s.activeBooru == BooruSource.E621) "type:webm" else "video"
+                        if (baseTags.none { it.equals(videoTag, ignoreCase = true) }) {
+                            baseTags.add(videoTag)
+                        }
+                        if (s.activeBooru != BooruSource.DANBOORU) {
+                            s.blacklist.forEach { b ->
+                                val neg = "-${b.removePrefix("-")}"
+                                if (baseTags.none { it.equals(neg, ignoreCase = true) }) baseTags.add(neg)
+                            }
+                        }
+                        api.fetchPostsForSource(
+                            source = s.activeBooru,
+                            tags = baseTags.joinToString(" "),
+                            page = nextPage,
+                            limit = 35,
+                            r34UserId = s.userId,
+                            r34ApiKey = s.apiKey,
+                            gelbooruUserId = s.gelbooruUserId,
+                            gelbooruApiKey = s.gelbooruApiKey
+                        )
                     }
-                }
-                val fetched = api.fetchPostsForSource(
-                    source = s.activeBooru,
-                    tags = baseTags.joinToString(" "),
-                    page = nextPage,
-                    limit = 35,
-                    r34UserId = s.userId,
-                    r34ApiKey = s.apiKey,
-                    gelbooruUserId = s.gelbooruUserId,
-                    gelbooruApiKey = s.gelbooruApiKey
-                ).filter { it.mediaType == MediaType.VIDEO }
+                }.filter { it.mediaType == MediaType.VIDEO }
 
                 _reelsState.update { prev ->
                     val merged = if (reset) fetched else {
@@ -701,7 +763,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingAutocomplete.value = true
             delay(200)
             val s = settings.value
-            val suggestions = api.fetchAutocompleteForSource(s.activeBooru, normalized, s.userId, s.apiKey)
+            val suggestions = when (s.activeBooru) {
+                BooruSource.REDGIFS -> redGifsApi.fetchAutocomplete(input.trim())
+                BooruSource.REDDIT -> redditApi.fetchSubredditAutocomplete(input.trim())
+                else -> api.fetchAutocompleteForSource(s.activeBooru, normalized, s.userId, s.apiKey)
+            }
             _autocomplete.value = suggestions
             _isLoadingAutocomplete.value = false
         }

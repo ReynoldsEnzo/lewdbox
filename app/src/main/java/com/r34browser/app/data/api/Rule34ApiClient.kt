@@ -36,10 +36,13 @@ class CloudflareChallengeException(val targetUrl: String, message: String) : IOE
 object NetworkConfig {
     const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-    const val E621_USER_AGENT = "R34Browser/2.0 (Android; Personal Client)"
+    const val E621_USER_AGENT = "R34Browser/2.1 (Android; Personal Client)"
+    const val REDDIT_USER_AGENT = "android:com.r34browser.app:v2.1.0 (by /u/r34browser)"
     const val REFERER = "https://rule34.xxx/"
 
     private fun refererForHost(host: String): String = when {
+        host.contains("redgifs.com") -> "https://www.redgifs.com/"
+        host.contains("reddit.com") || host.contains("redd.it") -> "https://www.reddit.com/"
         host.contains("donmai.us") || host.contains("danbooru") -> "https://danbooru.donmai.us/"
         host.contains("e621.net") -> "https://e621.net/"
         host.contains("gelbooru.com") -> "https://gelbooru.com/"
@@ -59,11 +62,20 @@ object NetworkConfig {
             .addInterceptor { chain ->
                 val original = chain.request()
                 val host = original.url.host.lowercase()
-                val ua = if (host.contains("e621.net")) E621_USER_AGENT else USER_AGENT
+                val ua = when {
+                    original.header("User-Agent") != null -> original.header("User-Agent")!!
+                    host.contains("e621.net") -> E621_USER_AGENT
+                    host.contains("reddit.com") -> REDDIT_USER_AGENT
+                    else -> USER_AGENT
+                }
                 val builder = original.newBuilder()
                     .header("User-Agent", ua)
                     .header("Referer", refererForHost(host))
                     .header("Accept", "application/json, text/html, text/plain, */*")
+
+                if (host.contains("redgifs.com")) {
+                    builder.header("Origin", "https://www.redgifs.com")
+                }
 
                 // Share WebView cookies automatically (useful after user completes Cloudflare verification)
                 val cookies = runCatching {
@@ -103,6 +115,7 @@ class Rule34ApiClient(
         BooruSource.E621 -> fetchE621Posts(tags, page, limit)
         BooruSource.GELBOORU -> fetchGelbooruPosts(tags, page, limit, gelbooruUserId, gelbooruApiKey)
         BooruSource.REALBOORU -> fetchRealbooruPosts(tags, page, limit)
+        BooruSource.REDGIFS, BooruSource.REDDIT -> emptyList()
     }
 
     suspend fun fetchPosts(

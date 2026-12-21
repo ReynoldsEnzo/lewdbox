@@ -6,9 +6,9 @@ Construit en **Kotlin + Jetpack Compose + Material 3 + Media3 ExoPlayer + Coil +
 
 ---
 
-## Fonctionnalités (v2.0.0)
+## Fonctionnalités (v2.1.0)
 
-- **Multi-Boorus unifiés** : bascule en 1 tap entre **Rule34.xxx**, **Danbooru**, **e621**, **Gelbooru** et **Realbooru** avec autocomplétion des tags, vue Grille (2–4 colonnes) ou Feed vertical, tri, filtres (Images, Vidéos, Animés/GIF), badge **Son** sur les vidéos audio et multi-sélection.
+- **Multi-Sources unifiées** : bascule en 1 tap entre **Rule34.xxx** (tri par **Meilleur score** par défaut), **RedGIFs** (API v2 HD avec son), **Reddit** (n'importe quel subreddit `r/...`, favoris de subreddits, résolution native des vidéos `v.redd.it`, galeries et liens RedGIFs intégrés), **Danbooru**, **e621**, **Gelbooru** et **Realbooru**. Autocomplétion adaptée par source, vue Grille (2–4 colonnes) ou Feed vertical, badge **Son** et multi-sélection.
 - **Onglet Mangas / Doujinshis multi-sources** : **HentaiFox**, **nhentai** (avec recherche par code `#177013` + pont WebView intégré pour validation Cloudflare si demandée) et **E-Hentai** :
   - Filtre de langue rapide (`Français`, `English`, `日本語`, `Toutes`).
   - Lecteur natif **3 modes** : **Scroll vertical (Webtoon)**, **Manga (Droite → Gauche)** et **Pages (Gauche → Droite)** avec zoom pincement/double-tap, barre de navigation rapide, reprise automatique à la dernière page lue et **téléchargement complet de tomes hors-ligne**.

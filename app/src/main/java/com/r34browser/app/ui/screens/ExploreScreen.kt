@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -66,11 +68,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -117,6 +122,9 @@ fun ExploreScreen(
     downloadedIds: Set<Long>,
     scrollToTopTrigger: Int,
     onSelectBooru: (BooruSource) -> Unit,
+    onSelectSubreddit: (String) -> Unit,
+    onAddSubreddit: (String) -> Unit,
+    onRemoveSubreddit: (String) -> Unit,
     onOpenReels: () -> Unit,
     onOpenSearch: () -> Unit,
     onApplyQuickQuery: (String) -> Unit,
@@ -135,9 +143,42 @@ fun ExploreScreen(
     onOpenWebMode: () -> Unit
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
+    var showAddSubDialog by remember { mutableStateOf(false) }
+    var newSubInput by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
+
+    if (showAddSubDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddSubDialog = false },
+            title = { Text("Ajouter un subreddit") },
+            text = {
+                OutlinedTextField(
+                    value = newSubInput,
+                    onValueChange = { newSubInput = it },
+                    placeholder = { Text("Ex: hentai, nsfw_gif, rule34...") },
+                    prefix = { Text("r/") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newSubInput.isNotBlank()) {
+                            onAddSubreddit(newSubInput)
+                            newSubInput = ""
+                            showAddSubDialog = false
+                        }
+                    }
+                ) { Text("Ouvrir") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSubDialog = false }) { Text("Annuler") }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -230,7 +271,13 @@ fun ExploreScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = state.displayQuery.ifBlank { "Tags ${settings.activeBooru.shortLabel}..." },
+                            text = state.displayQuery.ifBlank {
+                                when (settings.activeBooru) {
+                                    BooruSource.REDDIT -> "Rechercher dans r/${settings.activeSubreddit}..."
+                                    BooruSource.REDGIFS -> "Rechercher sur RedGIFs..."
+                                    else -> "Tags ${settings.activeBooru.shortLabel}..."
+                                }
+                            },
                             color = if (state.displayQuery.isBlank()) {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
@@ -366,56 +413,88 @@ fun ExploreScreen(
             }
         }
 
-        // Media Filter Chips + Quick Saved Searches
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 6.dp)
-        ) {
-            items(MediaFilter.entries) { filter ->
-                FilterChip(
-                    selected = state.mediaFilter == filter,
-                    onClick = { onMediaFilterChange(filter) },
-                    label = { Text(filter.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                )
-            }
-            if (state.sortMode != SortMode.RECENT) {
+        // Reddit Subreddit Picker Bar when Reddit source is active
+        if (settings.activeBooru == BooruSource.REDDIT) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 4.dp)
+            ) {
                 item {
-                    FilterChip(
-                        selected = true,
-                        onClick = { onSortChange(SortMode.RECENT) },
-                        label = { Text("Tri: ${state.sortMode.label}", fontSize = 12.sp) },
-                        trailingIcon = {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                        }
+                    AssistChip(
+                        onClick = { showAddSubDialog = true },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("r/...", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    )
+                }
+                items(settings.savedSubreddits, key = { "sub_$it" }) { sub ->
+                    val isSelected = settings.activeSubreddit.equals(sub, ignoreCase = true)
+                    InputChip(
+                        selected = isSelected,
+                        onClick = { onSelectSubreddit(sub) },
+                        label = { Text("r/$sub", fontSize = 12.sp) },
+                        trailingIcon = if (!isSelected && settings.savedSubreddits.size > 1) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Retirer",
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable { onRemoveSubreddit(sub) }
+                                )
+                            }
+                        } else null
                     )
                 }
             }
-            // Quick access to saved tag searches right from Explore!
-            items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
-                AssistChip(
-                    onClick = { onApplyQuickQuery(saved.query) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
+        }
+
+        // Media Filter Chips + Quick Saved Searches
+        if (settings.activeBooru != BooruSource.REDGIFS) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 6.dp)
+            ) {
+                items(MediaFilter.entries) { filter ->
+                    FilterChip(
+                        selected = state.mediaFilter == filter,
+                        onClick = { onMediaFilterChange(filter) },
+                        label = { Text(filter.label, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                    },
-                    label = {
-                        Text(
-                            text = saved.label,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = true,
+                        onClick = { showSortMenu = true },
+                        label = { Text("Tri: ${state.sortMode.label}", fontSize = 12.sp) }
+                    )
+                }
+                items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
+                    AssistChip(
+                        onClick = { onApplyQuickQuery(saved.query) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = saved.label,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
         }
 

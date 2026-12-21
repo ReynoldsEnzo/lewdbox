@@ -11,6 +11,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.r34browser.app.data.api.DoujinApiClient
 import com.r34browser.app.data.api.NetworkConfig
+import com.r34browser.app.data.api.RedGifsApiClient
+import com.r34browser.app.data.api.RedditApiClient
 import com.r34browser.app.data.api.Rule34ApiClient
 import com.r34browser.app.data.backup.BackupManager
 import com.r34browser.app.data.download.MediaDownloader
@@ -23,6 +25,10 @@ class R34Application : Application(), ImageLoaderFactory {
     lateinit var okHttpClient: OkHttpClient
         private set
     lateinit var apiClient: Rule34ApiClient
+        private set
+    lateinit var redGifsApiClient: RedGifsApiClient
+        private set
+    lateinit var redditApiClient: RedditApiClient
         private set
     lateinit var doujinApiClient: DoujinApiClient
         private set
@@ -39,6 +45,8 @@ class R34Application : Application(), ImageLoaderFactory {
         super.onCreate()
         okHttpClient = NetworkConfig.createOkHttpClient()
         apiClient = Rule34ApiClient(okHttpClient)
+        redGifsApiClient = RedGifsApiClient(okHttpClient)
+        redditApiClient = RedditApiClient(okHttpClient, redGifsApiClient)
         doujinApiClient = DoujinApiClient(okHttpClient)
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)

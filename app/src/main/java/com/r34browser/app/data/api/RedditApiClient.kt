@@ -1,0 +1,302 @@
+package com.r34browser.app.data.api
+
+import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.Post
+import com.r34browser.app.data.model.SortMode
+import com.r34browser.app.data.model.TagSuggestion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+class RedditApiClient(
+    private val okHttpClient: OkHttpClient,
+    private val redGifsApiClient: RedGifsApiClient
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    private val afterCursors = ConcurrentHashMap<String, String>()
+
+    suspend fun fetchPosts(
+        subreddit: String,
+        query: String,
+        sortMode: SortMode,
+        page: Int,
+        videosOnly: Boolean = false
+    ): List<Post> = withContext(Dispatchers.IO) {
+        val rawTokens = query.trim().split(Regex("\\s+"))
+            .filter { it.isNotBlank() && !it.startsWith("-") && !it.startsWith("sort:") && !it.startsWith("score:") }
+
+        // If user typed "r/something" in search bar, browse that subreddit directly!
+        val explicitSub = rawTokens.firstOrNull { it.startsWith("r/", ignoreCase = true) }
+            ?.substringAfter("r/")?.trim('/')
+        val activeSub = (explicitSub ?: subreddit).trim().removePrefix("r/").ifBlank { "hentai" }
+        val searchTerms = rawTokens.filterNot { it.startsWith("r/", ignoreCase = true) || it.equals("video", ignoreCase = true) }
+            .joinToString(" ")
+
+        val cursorKey = "$activeSub|$searchTerms|${sortMode.name}|$videosOnly"
+        if (page == 0) {
+            afterCursors.remove(cursorKey)
+        }
+        val afterToken = if (page > 0) afterCursors[cursorKey] else null
+        if (page > 0 && afterToken.isNullOrBlank()) {
+            return@withContext emptyList()
+        }
+
+        val url = if (searchTerms.isNotBlank()) {
+            val redditSort = when (sortMode) {
+                SortMode.TOP_SCORE -> "top"
+                SortMode.RECENT -> "new"
+                SortMode.MOST_UPDATED -> "relevance"
+                SortMode.RANDOM -> "top"
+            }
+            "https://www.reddit.com/r/$activeSub/search.json".toHttpUrl().newBuilder()
+                .addQueryParameter("q", searchTerms)
+                .addQueryParameter("restrict_sr", "1")
+                .addQueryParameter("include_over_18", "1")
+                .addQueryParameter("sort", redditSort)
+                .addQueryParameter("limit", "40")
+                .addQueryParameter("raw_json", "1")
+                .apply { if (!afterToken.isNullOrBlank()) addQueryParameter("after", afterToken) }
+                .build()
+        } else {
+            val (pathSort, timeWindow) = when (sortMode) {
+                SortMode.TOP_SCORE -> "top" to "week"
+                SortMode.RECENT -> "new" to null
+                SortMode.MOST_UPDATED -> "hot" to null
+                SortMode.RANDOM -> "top" to "all"
+            }
+            "https://www.reddit.com/r/$activeSub/$pathSort.json".toHttpUrl().newBuilder()
+                .addQueryParameter("limit", "40")
+                .addQueryParameter("raw_json", "1")
+                .apply {
+                    if (timeWindow != null) addQueryParameter("t", timeWindow)
+                    if (!afterToken.isNullOrBlank()) addQueryParameter("after", afterToken)
+                }
+                .build()
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", NetworkConfig.REDDIT_USER_AGENT)
+            .get()
+            .build()
+
+        val children: JsonArray = okHttpClient.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty().trim()
+            if (!res.isSuccessful) {
+                throw IOException("Reddit r/$activeSub HTTP ${res.code} (vérifie le nom du subreddit)")
+            }
+            if (!body.startsWith("{")) return@withContext emptyList()
+            val dataObj = json.parseToJsonElement(body).jsonObject["data"] as? JsonObject
+                ?: return@withContext emptyList()
+            val nextAfter = dataObj["after"]?.jsonPrimitive?.contentOrNull
+            if (!nextAfter.isNullOrBlank()) {
+                afterCursors[cursorKey] = nextAfter
+            } else {
+                afterCursors.remove(cursorKey)
+            }
+            dataObj["children"] as? JsonArray ?: return@withContext emptyList()
+        }
+
+        // Parse posts & resolve embedded RedGIFs links in parallel!
+        coroutineScope {
+            children.mapNotNull { el ->
+                (el as? JsonObject)?.get("data") as? JsonObject
+            }.map { postObj ->
+                async { parseRedditPost(postObj, activeSub, videosOnly) }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun parseRedditPost(
+        obj: JsonObject,
+        subreddit: String,
+        videosOnly: Boolean
+    ): Post? {
+        if (obj["stickied"]?.jsonPrimitive?.booleanOrNull == true) return null
+        val redditId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return null
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val permalink = obj["permalink"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0
+        val author = obj["author"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val destUrl = obj["url_overridden_by_dest"]?.jsonPrimitive?.contentOrNull
+            ?: obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val thumb = obj["thumbnail"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.startsWith("http") }.orEmpty()
+
+        // Extract preview image + dimensions if present
+        val previewImageObj = ((obj["preview"] as? JsonObject)
+            ?.get("images") as? JsonArray)
+            ?.firstOrNull() as? JsonObject
+        val previewSource = previewImageObj?.get("source") as? JsonObject
+        val previewUrl = previewSource?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+            .ifBlank { thumb }
+        var width = previewSource?.get("width")?.jsonPrimitive?.intOrNull ?: 0
+        var height = previewSource?.get("height")?.jsonPrimitive?.intOrNull ?: 0
+
+        var fileUrl = ""
+        var sampleUrl = ""
+        var bestPreview = previewUrl
+        var hasSound = false
+
+        // 1. Native Reddit video (v.redd.it)
+        val redditVideo = ((obj["secure_media"] as? JsonObject)?.get("reddit_video") as? JsonObject)
+            ?: ((obj["media"] as? JsonObject)?.get("reddit_video") as? JsonObject)
+            ?: (((obj["crosspost_parent_list"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                ?.get("secure_media") as? JsonObject)?.get("reddit_video") as? JsonObject
+
+        if (redditVideo != null) {
+            val fallback = redditVideo["fallback_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (fallback.isNotBlank()) {
+                fileUrl = fallback
+                sampleUrl = fallback
+                width = redditVideo["width"]?.jsonPrimitive?.intOrNull ?: width
+                height = redditVideo["height"]?.jsonPrimitive?.intOrNull ?: height
+                hasSound = redditVideo["has_audio"]?.jsonPrimitive?.booleanOrNull
+                    ?: !(redditVideo["is_gif"]?.jsonPrimitive?.booleanOrNull ?: true)
+            }
+        }
+
+        // 2. Embedded RedGIFs link -> resolve HD MP4 with audio!
+        if (fileUrl.isBlank() && destUrl.contains("redgifs.com", ignoreCase = true)) {
+            val slug = Regex("""redgifs\.com/(?:watch|ifr)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+                .find(destUrl)?.groupValues?.getOrNull(1)
+            if (!slug.isNullOrBlank()) {
+                val resolved = redGifsApiClient.resolveRedGifsSlug(slug)
+                if (resolved != null) {
+                    fileUrl = resolved.first
+                    sampleUrl = resolved.first
+                    bestPreview = resolved.second.ifBlank { bestPreview }
+                    hasSound = true
+                }
+            }
+        }
+
+        // 3. Reddit preview mp4 variant (for animated GIFs / imgur gifv)
+        if (fileUrl.isBlank()) {
+            val mp4Variant = ((previewImageObj?.get("variants") as? JsonObject)
+                ?.get("mp4") as? JsonObject)
+                ?.get("source") as? JsonObject
+            val mp4Url = mp4Variant?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (mp4Url.isNotBlank()) {
+                fileUrl = mp4Url
+                sampleUrl = mp4Url
+            }
+        }
+
+        // 4. Reddit Gallery (multi-image)
+        if (fileUrl.isBlank() && !videosOnly && obj["is_gallery"]?.jsonPrimitive?.booleanOrNull == true) {
+            val metadata = obj["media_metadata"] as? JsonObject
+            val firstMedia = metadata?.values?.firstOrNull() as? JsonObject
+            val src = firstMedia?.get("s") as? JsonObject
+            val galleryUrl = src?.get("u")?.jsonPrimitive?.contentOrNull
+                ?: src?.get("gif")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (galleryUrl.isNotBlank()) {
+                fileUrl = galleryUrl
+                sampleUrl = galleryUrl
+                bestPreview = galleryUrl
+                width = src?.get("x")?.jsonPrimitive?.intOrNull ?: width
+                height = src?.get("y")?.jsonPrimitive?.intOrNull ?: height
+            }
+        }
+
+        // 5. Direct image / gif / mp4 URL
+        if (fileUrl.isBlank()) {
+            val lower = destUrl.lowercase().substringBefore('?')
+            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+                lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".mp4") || lower.endsWith(".webm")
+            ) {
+                fileUrl = destUrl
+                sampleUrl = previewUrl.ifBlank { destUrl }
+                bestPreview = previewUrl.ifBlank { destUrl }
+            } else if (lower.endsWith(".gifv") && destUrl.contains("imgur.com", ignoreCase = true)) {
+                fileUrl = destUrl.replace(".gifv", ".mp4", ignoreCase = true)
+                sampleUrl = fileUrl
+            }
+        }
+
+        if (fileUrl.isBlank()) return null
+
+        val lowerFile = fileUrl.lowercase().substringBefore('?')
+        val isVideo = lowerFile.endsWith(".mp4") || lowerFile.endsWith(".webm") || lowerFile.endsWith(".mov")
+        if (videosOnly && !isVideo) return null
+
+        val tags = buildList {
+            add("r/$subreddit")
+            if (hasSound) add("sound")
+            val flair = obj["link_flair_text"]?.jsonPrimitive?.contentOrNull?.trim()
+            if (!flair.isNullOrBlank()) add(flair.replace(" ", "_"))
+            title.split(Regex("[^A-Za-z0-9_]+"))
+                .filter { it.length >= 3 }
+                .take(5)
+                .forEach { add(it.lowercase()) }
+        }.distinct()
+
+        val stableId = 800_000_000_000L + (abs(redditId.hashCode().toLong()) % 99_999_999L)
+        return Post(
+            id = stableId,
+            previewUrl = bestPreview.ifBlank { fileUrl },
+            sampleUrl = sampleUrl.ifBlank { fileUrl },
+            fileUrl = fileUrl,
+            width = width.coerceAtLeast(1),
+            height = height.coerceAtLeast(1),
+            owner = if (author.isNotBlank()) "u/$author • r/$subreddit" else "r/$subreddit",
+            rating = "explicit",
+            score = score,
+            tags = tags,
+            source = if (permalink.startsWith("/")) "https://www.reddit.com$permalink" else destUrl,
+            booruSource = BooruSource.REDDIT
+        )
+    }
+
+    suspend fun fetchSubredditAutocomplete(query: String): List<TagSuggestion> = withContext(Dispatchers.IO) {
+        val cleaned = query.trim().removePrefix("r/").removePrefix("-")
+        if (cleaned.length < 2) return@withContext emptyList()
+        runCatching {
+            val url = "https://www.reddit.com/api/subreddit_autocomplete_v2.json".toHttpUrl().newBuilder()
+                .addQueryParameter("query", cleaned)
+                .addQueryParameter("include_over_18", "true")
+                .addQueryParameter("include_profiles", "false")
+                .addQueryParameter("limit", "12")
+                .addQueryParameter("raw_json", "1")
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", NetworkConfig.REDDIT_USER_AGENT)
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty().trim()
+                if (!res.isSuccessful || !body.startsWith("{")) return@use emptyList()
+                val children = (json.parseToJsonElement(body).jsonObject["data"] as? JsonObject)
+                    ?.get("children") as? JsonArray ?: return@use emptyList()
+                children.mapNotNull { el ->
+                    val data = (el as? JsonObject)?.get("data") as? JsonObject ?: return@mapNotNull null
+                    val name = data["display_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val subs = data["subscribers"]?.jsonPrimitive?.intOrNull
+                    TagSuggestion(value = "r/$name", label = "r/$name", count = subs)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}

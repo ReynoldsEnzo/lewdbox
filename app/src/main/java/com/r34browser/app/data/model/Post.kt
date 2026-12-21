@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 
 enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: String) {
     RULE34("Rule34.xxx", "R34", "https://rule34.xxx"),
+    REDGIFS("RedGIFs", "RedGIFs", "https://www.redgifs.com"),
+    REDDIT("Reddit", "Reddit", "https://www.reddit.com"),
     DANBOORU("Danbooru", "Danbooru", "https://danbooru.donmai.us"),
     E621("e621", "e621", "https://e621.net"),
     GELBOORU("Gelbooru", "Gelbooru", "https://gelbooru.com"),
@@ -176,6 +178,8 @@ data class Post(
     val webUrl: String
         get() = when (booruSource) {
             BooruSource.RULE34 -> "https://rule34.xxx/index.php?page=post&s=view&id=$id"
+            BooruSource.REDGIFS -> source.takeIf { it.startsWith("http") } ?: "https://www.redgifs.com/"
+            BooruSource.REDDIT -> source.takeIf { it.startsWith("http") } ?: "https://www.reddit.com/"
             BooruSource.DANBOORU -> "https://danbooru.donmai.us/posts/$id"
             BooruSource.E621 -> "https://e621.net/posts/$id"
             BooruSource.GELBOORU -> "https://gelbooru.com/index.php?page=post&s=view&id=$id"
