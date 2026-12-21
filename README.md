@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.3.5)
+## Features (v2.3.6)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:

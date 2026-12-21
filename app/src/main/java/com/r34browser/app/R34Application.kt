@@ -15,6 +15,7 @@ import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.api.RedGifsApiClient
 import com.r34browser.app.data.api.RedditApiClient
 import com.r34browser.app.data.api.Rule34ApiClient
+import com.r34browser.app.data.api.WebViewHttpBridge
 import com.r34browser.app.data.backup.BackupManager
 import com.r34browser.app.data.download.MediaDownloader
 import com.r34browser.app.data.local.AppDatabase
@@ -32,6 +33,8 @@ class R34Application : Application(), ImageLoaderFactory {
     lateinit var redditApiClient: RedditApiClient
         private set
     lateinit var kemonoApiClient: KemonoApiClient
+        private set
+    lateinit var webViewHttpBridge: WebViewHttpBridge
         private set
     lateinit var doujinApiClient: DoujinApiClient
         private set
@@ -51,7 +54,8 @@ class R34Application : Application(), ImageLoaderFactory {
         redGifsApiClient = RedGifsApiClient(okHttpClient)
         redditApiClient = RedditApiClient(okHttpClient, redGifsApiClient)
         kemonoApiClient = KemonoApiClient(okHttpClient)
-        doujinApiClient = DoujinApiClient(okHttpClient)
+        webViewHttpBridge = WebViewHttpBridge(this)
+        doujinApiClient = DoujinApiClient(okHttpClient, webViewHttpBridge)
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
         mediaDownloader = MediaDownloader(this, okHttpClient)

@@ -32,3 +32,9 @@
 
 # Media3
 -keep class androidx.media3.** { *; }
+
+# Keep WebView @JavascriptInterface callbacks (WebViewHttpBridge)
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -5,6 +5,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -50,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.prefs.SettingsRepository
 
 private const val API_LOGIN_URL = "https://rule34.xxx/index.php?page=account&s=login"
@@ -238,26 +238,51 @@ fun WebModeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Once the page loads, tap \"Done\" to return to the native reader.",
+                        text = "Once the page loads, tap \"Done\" to return natively.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
                     )
+                    OutlinedButton(
+                        onClick = {
+                            webViewRef?.evaluateJavascript(
+                                """
+                                (function(){
+                                    var st = document.createElement('style');
+                                    st.innerHTML = '* { filter: none !important; -webkit-filter: none !important; backdrop-filter: none !important; } body, html { overflow: auto !important; pointer-events: auto !important; }';
+                                    document.head.appendChild(st);
+                                    document.querySelectorAll('div, section').forEach(function(el) {
+                                        var cs = window.getComputedStyle(el);
+                                        if ((cs.position === 'fixed' || cs.position === 'absolute') && parseInt(cs.zIndex || '0', 10) >= 999 && el.innerText.trim().length < 220 && !el.querySelector('iframe[src*="cloudflare"], iframe[src*="turnstile"]')) {
+                                            el.style.display = 'none';
+                                        }
+                                    });
+                                })();
+                                """.trimIndent(),
+                                null
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Unblur", fontSize = 11.sp)
+                    }
                     Button(
                         onClick = {
                             runCatching { CookieManager.getInstance().flush() }
                             onBack()
                         },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Done", fontSize = 12.sp)
+                        Text("Done", fontSize = 11.sp)
                     }
                 }
             }
@@ -271,12 +296,15 @@ fun WebModeScreen(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
                         settings.setSupportMultipleWindows(false)
-                        settings.userAgentString = NetworkConfig.USER_AGENT
+                        // Keep native WebView User-Agent so Sec-Ch-Ua, JA4 TLS fingerprint, and WebViewHttpBridge match 100%!
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -289,6 +317,10 @@ fun WebModeScreen(
                                 view: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean {
+                                val scheme = request?.url?.scheme.orEmpty().lowercase()
+                                if (cloudflareVerifyMode && scheme == "https") {
+                                    return false
+                                }
                                 val host = request?.url?.host.orEmpty().lowercase()
                                 val allowed = host.endsWith("rule34.xxx") ||
                                     host.endsWith("redgifs.com") ||

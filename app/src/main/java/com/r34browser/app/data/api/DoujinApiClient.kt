@@ -34,7 +34,8 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 class DoujinApiClient(
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val webViewBridge: WebViewHttpBridge
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -42,6 +43,11 @@ class DoujinApiClient(
     }
 
     private val ehPageImageCache = ConcurrentHashMap<String, String>()
+    private val preferWebViewHosts = ConcurrentHashMap.newKeySet<String>()
+
+    suspend fun resetWebViewSession() {
+        webViewBridge.resetOrigin()
+    }
 
     private data class HitomiGgState(
         val bPrefix: String,
@@ -305,17 +311,69 @@ class DoujinApiClient(
         else -> "jpg"
     }
 
-    private fun checkCloudflare(code: Int, body: String, targetUrl: String) {
-        if (code == 403 || code == 503 ||
+    private fun isCloudflareBlocked(code: Int, body: String): Boolean {
+        return code == 403 || code == 503 ||
             body.contains("Just a moment", ignoreCase = true) ||
             body.contains("cf-browser-verification", ignoreCase = true) ||
-            body.contains("challenges.cloudflare.com", ignoreCase = true)
-        ) {
+            body.contains("challenges.cloudflare.com", ignoreCase = true) ||
+            body.contains("Attention Required! | Cloudflare", ignoreCase = true)
+    }
+
+    private fun checkCloudflare(code: Int, body: String, targetUrl: String) {
+        if (isCloudflareBlocked(code, body)) {
             throw CloudflareChallengeException(
                 targetUrl = targetUrl,
                 message = "Cloudflare verification required by the site. Tap below to verify in the built-in browser."
             )
         }
+    }
+
+    /**
+     * Tries OkHttp first; if Cloudflare rejects OkHttp's TLS fingerprint (403/503/challenge),
+     * seamlessly falls back to WebViewHttpBridge (real Chromium engine sharing cf_clearance & JA4).
+     */
+    private suspend fun fetchWithCloudflareBridge(
+        url: String,
+        verifyUrl: String,
+        sourceLabel: String
+    ): String {
+        val host = runCatching { url.toHttpUrl().host.lowercase() }.getOrDefault("")
+        if (host.isNotBlank() && !preferWebViewHosts.contains(host)) {
+            val okAttempt = runCatching {
+                val req = Request.Builder().url(url).get().build()
+                okHttpClient.newCall(req).execute().use { res ->
+                    res.code to res.body?.string().orEmpty()
+                }
+            }
+            if (okAttempt.isSuccess) {
+                val (code, body) = okAttempt.getOrThrow()
+                if (code in 200..299 && !isCloudflareBlocked(code, body)) {
+                    return body
+                }
+                if (!isCloudflareBlocked(code, body)) {
+                    throw IOException("$sourceLabel HTTP $code")
+                }
+            }
+        }
+
+        // Fall back to verified Chromium WebView fetch()
+        val wvRes = runCatching { webViewBridge.fetch(url) }.getOrElse { err ->
+            throw CloudflareChallengeException(
+                targetUrl = verifyUrl,
+                message = err.message ?: "Cloudflare verification required by $sourceLabel."
+            )
+        }
+        if (wvRes.statusCode in 200..299 && !isCloudflareBlocked(wvRes.statusCode, wvRes.body)) {
+            if (host.isNotBlank()) preferWebViewHosts.add(host)
+            return wvRes.body
+        }
+        if (isCloudflareBlocked(wvRes.statusCode, wvRes.body) || wvRes.statusCode == 0) {
+            throw CloudflareChallengeException(
+                targetUrl = verifyUrl,
+                message = "Cloudflare verification required by $sourceLabel. Tap Open Verification, wait for the page to load, then tap Done."
+            )
+        }
+        throw IOException("$sourceLabel HTTP ${wvRes.statusCode}")
     }
 
     private suspend fun fetchNhentaiGalleries(
@@ -359,16 +417,15 @@ class DoujinApiClient(
             b.build()
         }
 
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty().trim()
-            checkCloudflare(res.code, body, "https://nhentai.net/")
-            if (!res.isSuccessful) throw IOException("nhentai HTTP ${res.code}")
-            if (!body.startsWith("{")) return@withContext emptyList()
-            val root = json.parseToJsonElement(body).jsonObject
-            val arr = root["result"] as? JsonArray ?: return@withContext emptyList()
-            arr.mapNotNull { parseNhentaiSummary(it as? JsonObject ?: return@mapNotNull null) }
-        }
+        val body = fetchWithCloudflareBridge(
+            url = url.toString(),
+            verifyUrl = "https://nhentai.net/",
+            sourceLabel = "nhentai"
+        ).trim()
+        if (!body.startsWith("{")) return@withContext emptyList()
+        val root = json.parseToJsonElement(body).jsonObject
+        val arr = root["result"] as? JsonArray ?: return@withContext emptyList()
+        arr.mapNotNull { parseNhentaiSummary(it as? JsonObject ?: return@mapNotNull null) }
     }
 
     private fun parseNhentaiSummary(obj: JsonObject): DoujinSummary? {
@@ -417,47 +474,46 @@ class DoujinApiClient(
 
     private suspend fun fetchNhentaiDetail(summary: DoujinSummary): DoujinDetail = withContext(Dispatchers.IO) {
         val url = "https://nhentai.net/api/gallery/${summary.id}"
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty().trim()
-            checkCloudflare(res.code, body, summary.webUrl)
-            if (!res.isSuccessful) throw IOException("nhentai HTTP ${res.code}")
-            val obj = json.parseToJsonElement(body).jsonObject
-            val parsedSummary = parseNhentaiSummary(obj) ?: summary
-            val mediaId = obj["media_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val pagesArr = (obj["images"] as? JsonObject)?.get("pages") as? JsonArray ?: JsonArray(emptyList())
+        val body = fetchWithCloudflareBridge(
+            url = url,
+            verifyUrl = summary.webUrl,
+            sourceLabel = "nhentai"
+        ).trim()
+        val obj = json.parseToJsonElement(body).jsonObject
+        val parsedSummary = parseNhentaiSummary(obj) ?: summary
+        val mediaId = obj["media_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val pagesArr = (obj["images"] as? JsonObject)?.get("pages") as? JsonArray ?: JsonArray(emptyList())
 
-            val pages = pagesArr.mapIndexed { index, el ->
-                val ext = nhentaiExt((el as? JsonObject)?.get("t")?.jsonPrimitive?.contentOrNull)
-                "https://i3.nhentai.net/galleries/$mediaId/${index + 1}.$ext"
-            }
-
-            val artists = mutableListOf<String>()
-            val parodies = mutableListOf<String>()
-            val characters = mutableListOf<String>()
-            val generalTags = mutableListOf<String>()
-            (obj["tags"] as? JsonArray)?.forEach { tEl ->
-                val tObj = tEl as? JsonObject ?: return@forEach
-                val type = tObj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val name = tObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (name.isBlank()) return@forEach
-                when (type) {
-                    "artist" -> artists.add(name)
-                    "parody" -> parodies.add(name)
-                    "character" -> characters.add(name)
-                    "tag" -> generalTags.add(name)
-                }
-            }
-
-            DoujinDetail(
-                summary = parsedSummary.copy(pageCount = pages.size),
-                pages = pages,
-                artists = artists,
-                parodies = parodies,
-                characters = characters,
-                tags = generalTags
-            )
+        val pages = pagesArr.mapIndexed { index, el ->
+            val ext = nhentaiExt((el as? JsonObject)?.get("t")?.jsonPrimitive?.contentOrNull)
+            "https://i3.nhentai.net/galleries/$mediaId/${index + 1}.$ext"
         }
+
+        val artists = mutableListOf<String>()
+        val parodies = mutableListOf<String>()
+        val characters = mutableListOf<String>()
+        val generalTags = mutableListOf<String>()
+        (obj["tags"] as? JsonArray)?.forEach { tEl ->
+            val tObj = tEl as? JsonObject ?: return@forEach
+            val type = tObj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val name = tObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (name.isBlank()) return@forEach
+            when (type) {
+                "artist" -> artists.add(name)
+                "parody" -> parodies.add(name)
+                "character" -> characters.add(name)
+                "tag" -> generalTags.add(name)
+            }
+        }
+
+        DoujinDetail(
+            summary = parsedSummary.copy(pageCount = pages.size),
+            pages = pages,
+            artists = artists,
+            parodies = parodies,
+            characters = characters,
+            tags = generalTags
+        )
     }
 
     // ==================== HENTAIFOX ====================
@@ -508,106 +564,104 @@ class DoujinApiClient(
             }
         }
 
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val html = res.body?.string().orEmpty()
-            checkCloudflare(res.code, html, url)
-            if (!res.isSuccessful) throw IOException("HentaiFox HTTP ${res.code}")
+        val html = fetchWithCloudflareBridge(
+            url = url,
+            verifyUrl = "https://hentaifox.com/",
+            sourceLabel = "HentaiFox"
+        )
 
-            val results = mutableListOf<DoujinSummary>()
-            val seenIds = mutableSetOf<String>()
+        val results = mutableListOf<DoujinSummary>()
+        val seenIds = mutableSetOf<String>()
 
-            // Match each gallery thumb block
-            val blockRegex = Regex(
-                """<div class="thumb"[\s\S]*?<a href="/gallery/(\d+)/"[\s\S]*?(?:data-src|src)="(https?://[^"]+)"[\s\S]*?<h2 class="g_title"[^>]*>\s*<a[^>]*>([\s\S]*?)</a>""",
-                RegexOption.IGNORE_CASE
-            )
-            blockRegex.findAll(html).forEach { m ->
-                val id = m.groupValues[1]
-                val cover = m.groupValues[2].trim()
-                val rawTitle = m.groupValues[3].replace(Regex("<[^>]+>"), "").trim()
-                if (seenIds.add(id)) {
-                    results.add(
-                        DoujinSummary(
-                            id = id,
-                            source = DoujinSource.HENTAIFOX,
-                            title = decodeHtml(rawTitle),
-                            coverUrl = cover,
-                            language = language.hentaifoxSlug.orEmpty()
-                        )
+        // Match each gallery thumb block
+        val blockRegex = Regex(
+            """<div class="thumb"[\s\S]*?<a href="/gallery/(\d+)/"[\s\S]*?(?:data-src|src)="(https?://[^"]+)"[\s\S]*?<h2 class="g_title"[^>]*>\s*<a[^>]*>([\s\S]*?)</a>""",
+            RegexOption.IGNORE_CASE
+        )
+        blockRegex.findAll(html).forEach { m ->
+            val id = m.groupValues[1]
+            val cover = m.groupValues[2].trim()
+            val rawTitle = m.groupValues[3].replace(Regex("<[^>]+>"), "").trim()
+            if (seenIds.add(id)) {
+                results.add(
+                    DoujinSummary(
+                        id = id,
+                        source = DoujinSource.HENTAIFOX,
+                        title = decodeHtml(rawTitle),
+                        coverUrl = cover,
+                        language = language.hentaifoxSlug.orEmpty()
                     )
-                }
+                )
             }
-            results
         }
+        results
     }
 
     private suspend fun fetchHentaiFoxDetail(summary: DoujinSummary): DoujinDetail = withContext(Dispatchers.IO) {
         val url = "https://hentaifox.com/gallery/${summary.id}/"
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val html = res.body?.string().orEmpty()
-            checkCloudflare(res.code, html, url)
-            if (!res.isSuccessful) throw IOException("HentaiFox HTTP ${res.code}")
+        val html = fetchWithCloudflareBridge(
+            url = url,
+            verifyUrl = url,
+            sourceLabel = "HentaiFox"
+        )
 
-            val titleMatch = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
-            val title = titleMatch?.groupValues?.getOrNull(1)
-                ?.replace(Regex("<[^>]+>"), "")?.trim()
-                ?.takeIf { it.isNotBlank() } ?: summary.title
+        val titleMatch = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
+        val title = titleMatch?.groupValues?.getOrNull(1)
+            ?.replace(Regex("<[^>]+>"), "")?.trim()
+            ?.takeIf { it.isNotBlank() } ?: summary.title
 
-            val loadDir = Regex("""id="load_dir"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
-            val loadId = Regex("""id="load_id"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
-            val totalPages = Regex("""id="load_pages"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val loadDir = Regex("""id="load_dir"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val loadId = Regex("""id="load_id"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val totalPages = Regex("""id="load_pages"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
 
-            val pages = mutableListOf<String>()
-            val gThMatch = Regex("""g_th\s*=\s*\$\.parseJSON\('(\{[^']+\})'\)""").find(html)
-            if (gThMatch != null && loadDir.isNotBlank() && loadId.isNotBlank()) {
-                val gThObj = json.parseToJsonElement(gThMatch.groupValues[1]).jsonObject
-                val sortedKeys = gThObj.keys.mapNotNull { it.toIntOrNull() }.sorted()
-                sortedKeys.forEach { pageNum ->
-                    val entry = gThObj[pageNum.toString()]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val code = entry.substringBefore(',')
-                    val ext = when (code.lowercase()) {
-                        "p" -> "png"
-                        "g" -> "gif"
-                        "w" -> "webp"
-                        else -> "jpg"
-                    }
-                    pages.add("https://i.hentaifox.com/$loadDir/$loadId/$pageNum.$ext")
+        val pages = mutableListOf<String>()
+        val gThMatch = Regex("""g_th\s*=\s*\$\.parseJSON\('(\{[^']+\})'\)""").find(html)
+        if (gThMatch != null && loadDir.isNotBlank() && loadId.isNotBlank()) {
+            val gThObj = json.parseToJsonElement(gThMatch.groupValues[1]).jsonObject
+            val sortedKeys = gThObj.keys.mapNotNull { it.toIntOrNull() }.sorted()
+            sortedKeys.forEach { pageNum ->
+                val entry = gThObj[pageNum.toString()]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val code = entry.substringBefore(',')
+                val ext = when (code.lowercase()) {
+                    "p" -> "png"
+                    "g" -> "gif"
+                    "w" -> "webp"
+                    else -> "jpg"
                 }
-            } else if (loadDir.isNotBlank() && loadId.isNotBlank() && totalPages > 0) {
-                for (i in 1..totalPages) {
-                    pages.add("https://i.hentaifox.com/$loadDir/$loadId/$i.jpg")
-                }
+                pages.add("https://i.hentaifox.com/$loadDir/$loadId/$pageNum.$ext")
             }
-
-            fun extractLinks(pathSegment: String): List<String> {
-                val r = Regex("""href="/$pathSegment/[^"]+"[^>]*>([^<]+)<span""", RegexOption.IGNORE_CASE)
-                return r.findAll(html).map { decodeHtml(it.groupValues[1].trim()) }.filter { it.isNotBlank() }.distinct().toList()
+        } else if (loadDir.isNotBlank() && loadId.isNotBlank() && totalPages > 0) {
+            for (i in 1..totalPages) {
+                pages.add("https://i.hentaifox.com/$loadDir/$loadId/$i.jpg")
             }
-
-            val artists = extractLinks("artist")
-            val parodies = extractLinks("parody")
-            val characters = extractLinks("character")
-            val tags = extractLinks("tag")
-            val cover = summary.coverUrl.ifBlank {
-                if (loadDir.isNotBlank() && loadId.isNotBlank()) "https://i.hentaifox.com/$loadDir/$loadId/thumb.jpg" else ""
-            }
-
-            DoujinDetail(
-                summary = summary.copy(
-                    title = decodeHtml(title),
-                    coverUrl = cover,
-                    pageCount = pages.size,
-                    tags = tags.take(15)
-                ),
-                pages = pages,
-                artists = artists,
-                parodies = parodies,
-                characters = characters,
-                tags = tags
-            )
         }
+
+        fun extractLinks(pathSegment: String): List<String> {
+            val r = Regex("""href="/$pathSegment/[^"]+"[^>]*>([^<]+)<span""", RegexOption.IGNORE_CASE)
+            return r.findAll(html).map { decodeHtml(it.groupValues[1].trim()) }.filter { it.isNotBlank() }.distinct().toList()
+        }
+
+        val artists = extractLinks("artist")
+        val parodies = extractLinks("parody")
+        val characters = extractLinks("character")
+        val tags = extractLinks("tag")
+        val cover = summary.coverUrl.ifBlank {
+            if (loadDir.isNotBlank() && loadId.isNotBlank()) "https://i.hentaifox.com/$loadDir/$loadId/thumb.jpg" else ""
+        }
+
+        DoujinDetail(
+            summary = summary.copy(
+                title = decodeHtml(title),
+                coverUrl = cover,
+                pageCount = pages.size,
+                tags = tags.take(15)
+            ),
+            pages = pages,
+            artists = artists,
+            parodies = parodies,
+            characters = characters,
+            tags = tags
+        )
     }
 
     // ==================== IMHENTAI ====================
@@ -654,107 +708,105 @@ class DoujinApiClient(
             }
         }
 
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val html = res.body?.string().orEmpty()
-            checkCloudflare(res.code, html, url)
-            if (!res.isSuccessful) throw IOException("IMHentai HTTP ${res.code}")
+        val html = fetchWithCloudflareBridge(
+            url = url,
+            verifyUrl = "https://imhentai.xxx/",
+            sourceLabel = "IMHentai"
+        )
 
-            val results = mutableListOf<DoujinSummary>()
-            val seenIds = mutableSetOf<String>()
+        val results = mutableListOf<DoujinSummary>()
+        val seenIds = mutableSetOf<String>()
 
-            val blockRegex = Regex(
-                """<div class="thumb"[\s\S]*?<a href="/gallery/(\d+)/"[\s\S]*?(?:data-src|src)="(https?://[^"]+)"[\s\S]*?<h2 class="gallery_title"[^>]*>\s*<a[^>]*>([\s\S]*?)</a>""",
-                RegexOption.IGNORE_CASE
-            )
-            blockRegex.findAll(html).forEach { m ->
-                val id = m.groupValues[1]
-                val cover = m.groupValues[2].trim()
-                val rawTitle = m.groupValues[3].replace(Regex("<[^>]+>"), "").trim()
-                if (seenIds.add(id)) {
-                    results.add(
-                        DoujinSummary(
-                            id = id,
-                            source = DoujinSource.IMHENTAI,
-                            title = decodeHtml(rawTitle),
-                            coverUrl = cover,
-                            language = language.hentaifoxSlug.orEmpty()
-                        )
+        val blockRegex = Regex(
+            """<div class="thumb"[\s\S]*?<a href="/gallery/(\d+)/"[\s\S]*?(?:data-src|src)="(https?://[^"]+)"[\s\S]*?<h2 class="gallery_title"[^>]*>\s*<a[^>]*>([\s\S]*?)</a>""",
+            RegexOption.IGNORE_CASE
+        )
+        blockRegex.findAll(html).forEach { m ->
+            val id = m.groupValues[1]
+            val cover = m.groupValues[2].trim()
+            val rawTitle = m.groupValues[3].replace(Regex("<[^>]+>"), "").trim()
+            if (seenIds.add(id)) {
+                results.add(
+                    DoujinSummary(
+                        id = id,
+                        source = DoujinSource.IMHENTAI,
+                        title = decodeHtml(rawTitle),
+                        coverUrl = cover,
+                        language = language.hentaifoxSlug.orEmpty()
                     )
-                }
+                )
             }
-            results
         }
+        results
     }
 
     private suspend fun fetchImHentaiDetail(summary: DoujinSummary): DoujinDetail = withContext(Dispatchers.IO) {
         val url = "https://imhentai.xxx/gallery/${summary.id}/"
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val html = res.body?.string().orEmpty()
-            checkCloudflare(res.code, html, url)
-            if (!res.isSuccessful) throw IOException("IMHentai HTTP ${res.code}")
+        val html = fetchWithCloudflareBridge(
+            url = url,
+            verifyUrl = url,
+            sourceLabel = "IMHentai"
+        )
 
-            val titleMatch = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
-            val title = titleMatch?.groupValues?.getOrNull(1)
-                ?.replace(Regex("<[^>]+>"), "")?.trim()
-                ?.takeIf { it.isNotBlank() } ?: summary.title
+        val titleMatch = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
+        val title = titleMatch?.groupValues?.getOrNull(1)
+            ?.replace(Regex("<[^>]+>"), "")?.trim()
+            ?.takeIf { it.isNotBlank() } ?: summary.title
 
-            val loadDir = Regex("""id="load_dir"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
-            val loadId = Regex("""id="load_id"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
-            val loadServer = Regex("""id="load_server"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1) ?: "1"
-            val totalPages = Regex("""id="load_pages"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-            val imgBase = "https://m$loadServer.imhentai.xxx/$loadDir/$loadId"
+        val loadDir = Regex("""id="load_dir"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val loadId = Regex("""id="load_id"[^>]*value="([^"]+)"""").find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val loadServer = Regex("""id="load_server"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1) ?: "1"
+        val totalPages = Regex("""id="load_pages"[^>]*value="(\d+)"""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val imgBase = "https://m$loadServer.imhentai.xxx/$loadDir/$loadId"
 
-            val pages = mutableListOf<String>()
-            val gThMatch = Regex("""g_th\s*=\s*\$\.parseJSON\('(\{[^']+\})'\)""").find(html)
-            if (gThMatch != null && loadDir.isNotBlank() && loadId.isNotBlank()) {
-                val gThObj = json.parseToJsonElement(gThMatch.groupValues[1]).jsonObject
-                val sortedKeys = gThObj.keys.mapNotNull { it.toIntOrNull() }.sorted()
-                sortedKeys.forEach { pageNum ->
-                    val entry = gThObj[pageNum.toString()]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val code = entry.substringBefore(',')
-                    val ext = when (code.lowercase()) {
-                        "p" -> "png"
-                        "g" -> "gif"
-                        "w" -> "webp"
-                        else -> "jpg"
-                    }
-                    pages.add("$imgBase/$pageNum.$ext")
+        val pages = mutableListOf<String>()
+        val gThMatch = Regex("""g_th\s*=\s*\$\.parseJSON\('(\{[^']+\})'\)""").find(html)
+        if (gThMatch != null && loadDir.isNotBlank() && loadId.isNotBlank()) {
+            val gThObj = json.parseToJsonElement(gThMatch.groupValues[1]).jsonObject
+            val sortedKeys = gThObj.keys.mapNotNull { it.toIntOrNull() }.sorted()
+            sortedKeys.forEach { pageNum ->
+                val entry = gThObj[pageNum.toString()]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val code = entry.substringBefore(',')
+                val ext = when (code.lowercase()) {
+                    "p" -> "png"
+                    "g" -> "gif"
+                    "w" -> "webp"
+                    else -> "jpg"
                 }
-            } else if (loadDir.isNotBlank() && loadId.isNotBlank() && totalPages > 0) {
-                for (i in 1..totalPages) {
-                    pages.add("$imgBase/$i.jpg")
-                }
+                pages.add("$imgBase/$pageNum.$ext")
             }
-
-            fun extractLinks(pathSegment: String): List<String> {
-                val r = Regex("""href="/$pathSegment/[^"]+"[^>]*>([^<]+)<span""", RegexOption.IGNORE_CASE)
-                return r.findAll(html).map { decodeHtml(it.groupValues[1].trim()) }.filter { it.isNotBlank() }.distinct().toList()
+        } else if (loadDir.isNotBlank() && loadId.isNotBlank() && totalPages > 0) {
+            for (i in 1..totalPages) {
+                pages.add("$imgBase/$i.jpg")
             }
-
-            val artists = extractLinks("artist")
-            val parodies = extractLinks("parody")
-            val characters = extractLinks("character")
-            val tags = extractLinks("tag")
-            val cover = summary.coverUrl.ifBlank {
-                if (loadDir.isNotBlank() && loadId.isNotBlank()) "$imgBase/cover.jpg" else ""
-            }
-
-            DoujinDetail(
-                summary = summary.copy(
-                    title = decodeHtml(title),
-                    coverUrl = cover,
-                    pageCount = pages.size,
-                    tags = tags.take(15)
-                ),
-                pages = pages,
-                artists = artists,
-                parodies = parodies,
-                characters = characters,
-                tags = tags
-            )
         }
+
+        fun extractLinks(pathSegment: String): List<String> {
+            val r = Regex("""href="/$pathSegment/[^"]+"[^>]*>([^<]+)<span""", RegexOption.IGNORE_CASE)
+            return r.findAll(html).map { decodeHtml(it.groupValues[1].trim()) }.filter { it.isNotBlank() }.distinct().toList()
+        }
+
+        val artists = extractLinks("artist")
+        val parodies = extractLinks("parody")
+        val characters = extractLinks("character")
+        val tags = extractLinks("tag")
+        val cover = summary.coverUrl.ifBlank {
+            if (loadDir.isNotBlank() && loadId.isNotBlank()) "$imgBase/cover.jpg" else ""
+        }
+
+        DoujinDetail(
+            summary = summary.copy(
+                title = decodeHtml(title),
+                coverUrl = cover,
+                pageCount = pages.size,
+                tags = tags.take(15)
+            ),
+            pages = pages,
+            artists = artists,
+            parodies = parodies,
+            characters = characters,
+            tags = tags
+        )
     }
 
     // ==================== E-HENTAI ====================

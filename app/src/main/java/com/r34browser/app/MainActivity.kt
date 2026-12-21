@@ -791,7 +791,7 @@ private fun R34BrowserRoot(
                     onMessage = { viewModel.showMessage(it) },
                     onBack = {
                         navController.popBackStack()
-                        viewModel.loadDoujins(reset = true)
+                        viewModel.onCloudflareVerificationDone()
                     }
                 )
             }

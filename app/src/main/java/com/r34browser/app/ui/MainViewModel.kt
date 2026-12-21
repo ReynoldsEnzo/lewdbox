@@ -983,6 +983,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _cloudflareWebUrl.value = url
     }
 
+    fun onCloudflareVerificationDone() {
+        viewModelScope.launch {
+            doujinApi.resetWebViewSession()
+            loadDoujins(reset = true)
+            if (_doujinReaderState.value.cloudflareUrl != null) {
+                retryOpenDoujin()
+            }
+        }
+    }
+
     fun openDoujin(summary: DoujinSummary) {
         val savedPage = doujinProgressMap.value[summary.uniqueKey]?.first ?: 0
         _doujinReaderState.value = DoujinReaderUiState(

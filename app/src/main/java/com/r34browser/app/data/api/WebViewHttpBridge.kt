@@ -1,0 +1,156 @@
+package com.r34browser.app.data.api
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+data class WebViewFetchResult(
+    val statusCode: Int,
+    val body: String
+)
+
+/**
+ * Executes same-origin fetch() calls inside an offscreen Chromium WebView.
+ * Because Chromium WebView shares the exact TLS JA4 fingerprint, native User-Agent,
+ * Sec-Ch-Ua headers, and CookieManager cf_clearance cookie earned during verification,
+ * Cloudflare-protected APIs (nhentai, HentaiFox, IMHentai) work seamlessly natively.
+ */
+class WebViewHttpBridge(private val appContext: Context) {
+
+    private val mutex = Mutex()
+    private val requestCounter = AtomicInteger(1)
+    private val pendingFetches = ConcurrentHashMap<Int, CompletableDeferred<WebViewFetchResult>>()
+
+    private var webView: WebView? = null
+    private var loadedOrigin: String? = null
+    private var pageLoadDeferred: CompletableDeferred<Boolean>? = null
+
+    private inner class JsCallbackBridge {
+        @JavascriptInterface
+        fun onFetchResult(reqId: Int, status: Int, body: String) {
+            pendingFetches.remove(reqId)?.complete(WebViewFetchResult(status, body))
+        }
+
+        @JavascriptInterface
+        fun onFetchError(reqId: Int, errorMessage: String) {
+            pendingFetches.remove(reqId)?.complete(WebViewFetchResult(0, errorMessage))
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun getOrCreateWebViewOnMain(): WebView {
+        webView?.let { return it }
+        return WebView(appContext).apply {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.loadsImagesAutomatically = false
+            settings.blockNetworkImage = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // IMPORTANT: Keep native WebView User-Agent so it matches Sec-Ch-Ua & Chromium TLS JA4!
+            addJavascriptInterface(JsCallbackBridge(), "LewdBoxBridge")
+
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    runCatching { CookieManager.getInstance().flush() }
+                    pageLoadDeferred?.complete(true)
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        pageLoadDeferred?.complete(false)
+                    }
+                }
+            }
+            webView = this
+        }
+    }
+
+    /**
+     * Resets the cached origin so the next fetch reloads fresh cookies after user completes verification.
+     */
+    suspend fun resetOrigin() = mutex.withLock {
+        loadedOrigin = null
+    }
+
+    suspend fun fetch(url: String): WebViewFetchResult = mutex.withLock {
+        val uri = Uri.parse(url)
+        val origin = "${uri.scheme}://${uri.host}"
+
+        // Ensure the hidden WebView is parked on the same origin so fetch() is same-origin (no CORS)
+        val originReady = withContext(Dispatchers.Main) {
+            val wv = getOrCreateWebViewOnMain()
+            if (loadedOrigin != origin) {
+                val loadWait = CompletableDeferred<Boolean>()
+                pageLoadDeferred = loadWait
+                wv.loadUrl("$origin/")
+                val ok = withTimeoutOrNull(12_000L) { loadWait.await() } ?: false
+                pageLoadDeferred = null
+                if (ok) {
+                    loadedOrigin = origin
+                }
+                ok
+            } else {
+                true
+            }
+        }
+
+        if (!originReady) {
+            throw IOException("WebView could not reach $origin (System DNS / VPN may be blocking this domain)")
+        }
+
+        val reqId = requestCounter.getAndIncrement()
+        val deferred = CompletableDeferred<WebViewFetchResult>()
+        pendingFetches[reqId] = deferred
+
+        val quotedUrl = JSONObject.quote(url)
+        val js = """
+            (function() {
+                fetch($quotedUrl, {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: { 'Accept': 'application/json, text/html, */*' }
+                })
+                .then(function(resp) {
+                    return resp.text().then(function(txt) {
+                        LewdBoxBridge.onFetchResult($reqId, resp.status, txt);
+                    });
+                })
+                .catch(function(err) {
+                    LewdBoxBridge.onFetchError($reqId, String(err));
+                });
+            })();
+        """.trimIndent()
+
+        withContext(Dispatchers.Main) {
+            getOrCreateWebViewOnMain().evaluateJavascript(js, null)
+        }
+
+        val result = withTimeoutOrNull(15_000L) { deferred.await() }
+        pendingFetches.remove(reqId)
+        result ?: throw IOException("WebView fetch timed out for $origin")
+    }
+}
