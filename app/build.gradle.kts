@@ -31,8 +31,8 @@ android {
         applicationId = "com.r34browser.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.3.7"
+        versionCode = 18
+        versionName = "2.3.8"
 
         val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
         val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")

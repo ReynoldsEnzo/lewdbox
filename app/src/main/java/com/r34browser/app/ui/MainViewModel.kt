@@ -47,6 +47,8 @@ import com.r34browser.app.data.model.StorageBreakdown
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.model.TagSuggestion
 import com.r34browser.app.data.prefs.AppSettings
+import com.r34browser.app.data.update.InstallLaunchOutcome
+import com.r34browser.app.data.update.UpdateInstallState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -142,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepo = app.settingsRepository
     private val downloader = app.mediaDownloader
     private val backupManager = app.backupManager
+    private val appUpdater = app.appUpdater
 
     val okHttpClient = app.okHttpClient
 
@@ -203,6 +206,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    private val _availableUpdate = MutableStateFlow<AppReleaseUpdate?>(null)
+    val availableUpdate: StateFlow<AppReleaseUpdate?> = _availableUpdate.asStateFlow()
+
+    private val _updateInstallState = MutableStateFlow<UpdateInstallState>(UpdateInstallState.Idle)
+    val updateInstallState: StateFlow<UpdateInstallState> = _updateInstallState.asStateFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -288,6 +297,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loadPosts(reset = true)
             refreshCacheSize()
             syncExistingDownloads()
+            // Silent background check for a newer GitHub Release on startup
+            appUpdater.checkForUpdate(BuildConfig.VERSION_NAME).onSuccess { info ->
+                _availableUpdate.value = info
+                if (info.isNewer) {
+                    _snackbarEvents.tryEmit("Update ${info.tagName} available! Open Settings → App Updates.")
+                }
+            }
         }
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { s ->
@@ -872,7 +888,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun checkForGithubUpdate(): Result<AppReleaseUpdate> {
-        return api.checkGithubReleaseUpdate(BuildConfig.VERSION_NAME)
+        val res = appUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+        res.onSuccess { info ->
+            _availableUpdate.value = info
+            if (info.isNewer && _updateInstallState.value is UpdateInstallState.Error) {
+                _updateInstallState.value = UpdateInstallState.Idle
+            }
+        }
+        return res
+    }
+
+    fun downloadAndInstallUpdate(update: AppReleaseUpdate, activityContext: android.content.Context) {
+        if (_updateInstallState.value is UpdateInstallState.Downloading ||
+            _updateInstallState.value is UpdateInstallState.Verifying
+        ) return
+        viewModelScope.launch {
+            val res = appUpdater.downloadAndVerifyUpdate(update) { st ->
+                _updateInstallState.value = st
+            }
+            res.onSuccess { (apkFile, shaVerified) ->
+                val outcome = appUpdater.launchApkInstaller(activityContext, apkFile)
+                when (outcome) {
+                    InstallLaunchOutcome.LAUNCHED -> {
+                        _snackbarEvents.tryEmit(
+                            if (shaVerified) "SHA-256 verified ✓ Launching installer..."
+                            else "Launching Android installer..."
+                        )
+                    }
+                    InstallLaunchOutcome.NEEDS_PERMISSION -> {
+                        _snackbarEvents.tryEmit("Enable 'Allow from this source', then tap Install Now.")
+                    }
+                }
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Update download error")
+            }
+        }
+    }
+
+    fun launchReadyUpdateInstall(apkFile: File, activityContext: android.content.Context) {
+        if (!apkFile.exists()) {
+            _updateInstallState.value = UpdateInstallState.Idle
+            _snackbarEvents.tryEmit("Cached APK expired — tap Download & Install again.")
+            return
+        }
+        val outcome = appUpdater.launchApkInstaller(activityContext, apkFile)
+        if (outcome == InstallLaunchOutcome.NEEDS_PERMISSION) {
+            _snackbarEvents.tryEmit("Enable 'Allow from this source', then return and tap Install Now.")
+        }
     }
 
     fun loadDoujins(reset: Boolean = false, isPullToRefresh: Boolean = false, customQuery: String? = null) {
@@ -1637,7 +1699,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val dirs = listOf(
                 File(app.cacheDir, "coil_media_cache"),
                 File(app.cacheDir, "comic_hd_cache"),
-                File(app.cacheDir, "shared_media")
+                File(app.cacheDir, "shared_media"),
+                File(app.cacheDir, "updates")
             )
             val bytes = dirs.sumOf { dir ->
                 if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
@@ -1654,6 +1717,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 app.imageLoader.diskCache?.clear()
                 File(app.cacheDir, "comic_hd_cache").deleteRecursively()
                 File(app.cacheDir, "shared_media").deleteRecursively()
+                File(app.cacheDir, "updates").deleteRecursively()
             }
             refreshCacheSize()
             _snackbarEvents.tryEmit("Media cache cleared")

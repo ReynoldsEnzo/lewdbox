@@ -56,6 +56,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,6 +85,8 @@ import com.r34browser.app.data.model.StorageBreakdown
 import com.r34browser.app.data.model.SupportConfig
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.data.prefs.SettingsRepository
+import com.r34browser.app.data.update.UpdateInstallState
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -120,7 +123,11 @@ fun SettingsScreen(
     onSetVolumeButtonNav: (Boolean) -> Unit,
     onSetPanicShake: (Boolean) -> Unit,
     onSaveVaultPins: (String, String) -> Unit,
+    availableUpdate: AppReleaseUpdate?,
+    updateInstallState: UpdateInstallState,
     onCheckGithubUpdate: suspend () -> Result<AppReleaseUpdate>,
+    onDownloadAndInstallUpdate: (AppReleaseUpdate, Context) -> Unit,
+    onInstallReadyApk: (File, Context) -> Unit,
     onSetDefaultMinScore: (Int) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -141,7 +148,6 @@ fun SettingsScreen(
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<AppReleaseUpdate?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -601,7 +607,7 @@ fun SettingsScreen(
             }
         }
 
-        // GitHub Release Auto-Updater card
+        // GitHub Release In-App Self-Updater card (streaming download + SHA-256 + native APK installer)
         item {
             SettingsCard(title = "App Updates (GitHub)", icon = Icons.Default.SystemUpdate) {
                 Text(
@@ -616,11 +622,12 @@ fun SettingsScreen(
                             updateError = null
                             val res = onCheckGithubUpdate()
                             isCheckingUpdate = false
-                            res.onSuccess { info -> updateInfo = info }
-                                .onFailure { err -> updateError = err.message }
+                            res.onFailure { err -> updateError = err.message }
                         }
                     },
-                    enabled = !isCheckingUpdate,
+                    enabled = !isCheckingUpdate &&
+                        updateInstallState !is UpdateInstallState.Downloading &&
+                        updateInstallState !is UpdateInstallState.Verifying,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp)
                 ) {
@@ -635,7 +642,7 @@ fun SettingsScreen(
                 updateError?.let { err ->
                     Text("Error: $err", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
-                updateInfo?.let { info ->
+                availableUpdate?.let { info ->
                     if (info.isNewer) {
                         Text(
                             text = "New version available: ${info.tagName}!",
@@ -643,19 +650,98 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
-                        OutlinedButton(
-                            onClick = {
-                                val target = info.apkDownloadUrl ?: info.htmlUrl
-                                if (target.isNotBlank()) {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
-                                    }
+                        if (info.notes.isNotBlank()) {
+                            Text(
+                                text = info.notes.trim(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        when (val st = updateInstallState) {
+                            is UpdateInstallState.Downloading -> {
+                                val pct = (st.progress * 100).toInt()
+                                val sizeLabel = if (st.totalBytes > 0L) {
+                                    "${formatFileSize(st.downloadedBytes)} / ${formatFileSize(st.totalBytes)}"
+                                } else {
+                                    formatFileSize(st.downloadedBytes)
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Download ${info.tagName} (APK)")
+                                Text(
+                                    text = "Downloading ${info.tagName}... $pct% ($sizeLabel)",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                LinearProgressIndicator(
+                                    progress = { st.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            is UpdateInstallState.Verifying -> {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text("Verifying SHA-256 checksum...", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+
+                            is UpdateInstallState.ReadyToInstall -> {
+                                Text(
+                                    text = if (st.sha256Verified) "SHA-256 integrity verified ✓" else "APK downloaded and ready to install",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Button(
+                                    onClick = { onInstallReadyApk(st.apkFile, context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Install ${info.tagName} Now")
+                                }
+                            }
+
+                            is UpdateInstallState.Error -> {
+                                Text("Update failed: ${st.message}", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                Button(
+                                    onClick = { onDownloadAndInstallUpdate(info, context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Retry Download & Install ${info.tagName}")
+                                }
+                            }
+
+                            UpdateInstallState.Idle -> {
+                                Button(
+                                    onClick = { onDownloadAndInstallUpdate(info, context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Download & Install ${info.tagName}")
+                                }
+                            }
+                        }
+
+                        if (info.htmlUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("View Release Notes on GitHub", fontSize = 12.sp)
+                            }
                         }
                     } else {
                         Text(

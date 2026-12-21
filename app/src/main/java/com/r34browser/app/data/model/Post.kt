@@ -354,6 +354,8 @@ data class AppReleaseUpdate(
     val releaseName: String,
     val htmlUrl: String,
     val apkDownloadUrl: String?,
+    val apkFileName: String? = null,
+    val sha256Url: String? = null,
     val notes: String,
     val isNewer: Boolean
 )

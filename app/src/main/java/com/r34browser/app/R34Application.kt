@@ -20,6 +20,7 @@ import com.r34browser.app.data.backup.BackupManager
 import com.r34browser.app.data.download.MediaDownloader
 import com.r34browser.app.data.local.AppDatabase
 import com.r34browser.app.data.prefs.SettingsRepository
+import com.r34browser.app.data.update.AppUpdater
 import okhttp3.OkHttpClient
 
 class R34Application : Application(), ImageLoaderFactory {
@@ -46,6 +47,8 @@ class R34Application : Application(), ImageLoaderFactory {
         private set
     lateinit var backupManager: BackupManager
         private set
+    lateinit var appUpdater: AppUpdater
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +63,7 @@ class R34Application : Application(), ImageLoaderFactory {
         settingsRepository = SettingsRepository(this)
         mediaDownloader = MediaDownloader(this, okHttpClient)
         backupManager = BackupManager(database.appDao(), settingsRepository)
+        appUpdater = AppUpdater(this, okHttpClient)
     }
 
     override fun newImageLoader(): ImageLoader {

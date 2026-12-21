@@ -9,7 +9,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 
 ---
 
-## Features (v2.3.7)
+## Features (v2.3.8)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
@@ -30,7 +30,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
   - **Volume button navigation (`+` / `−`)** across Viewer, Reels, and Manga Reader.
   - **Optional Web Mode toggle** (hidden by default; enable in Settings if desired).
   - **Panic Shake gesture** (shake phone firmly to immediately lock and hide the app).
-  - **Double-PIN Vault** (real PIN + optional decoy PIN that opens an empty SFW session) + biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, JSON backup export/import, and **built-in GitHub Release update checker**.
+  - **Double-PIN Vault** (real PIN + optional decoy PIN that opens an empty SFW session) + biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, JSON backup export/import, and **1-tap in-app GitHub Release self-updater** (streaming progress bar, automatic **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
 
 ---
 

@@ -376,6 +376,8 @@ private fun R34BrowserRoot(
     val activeDownloadTasks by viewModel.activeDownloadTasks.collectAsState()
     val isImportingFavorites by viewModel.isImportingFavorites.collectAsState()
     val storageBreakdown by viewModel.storageBreakdown.collectAsState()
+    val availableUpdate by viewModel.availableUpdate.collectAsState()
+    val updateInstallState by viewModel.updateInstallState.collectAsState()
     var exploreScrollToTopTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -828,7 +830,11 @@ private fun R34BrowserRoot(
                     onSetVolumeButtonNav = { viewModel.setVolumeButtonNav(it) },
                     onSetPanicShake = { viewModel.setPanicShakeEnabled(it) },
                     onSaveVaultPins = { real, decoy -> viewModel.setVaultPins(real, decoy) },
+                    availableUpdate = availableUpdate,
+                    updateInstallState = updateInstallState,
                     onCheckGithubUpdate = { viewModel.checkForGithubUpdate() },
+                    onDownloadAndInstallUpdate = { info, ctx -> viewModel.downloadAndInstallUpdate(info, ctx) },
+                    onInstallReadyApk = { file, ctx -> viewModel.launchReadyUpdateInstall(file, ctx) },
                     onSetDefaultMinScore = { viewModel.setDefaultMinScore(it) },
                     onExportBackup = { viewModel.exportBackupToUri(it) },
                     onImportBackup = { viewModel.importBackupFromUri(it) },
