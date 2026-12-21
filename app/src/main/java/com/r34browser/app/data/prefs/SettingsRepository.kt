@@ -14,9 +14,14 @@ import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinLanguage
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.LayoutMode
+import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.ReadingMode
+import com.r34browser.app.data.model.SearchPreset
+import com.r34browser.app.data.model.SortMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "r34_settings")
 
@@ -61,13 +66,25 @@ data class AppSettings(
     val decoyPin: String = "",
     val accentTheme: AccentTheme = AccentTheme.MINT,
     val pureAmoledBlack: Boolean = false,
-    val defaultMinScore: Int = 0
+    val defaultMinScore: Int = 0,
+    val gridVideoPreview: Boolean = false,
+    val gridVideoPreviewWifiOnly: Boolean = true,
+    val searchPresets: List<SearchPreset> = DEFAULT_SEARCH_PRESETS
 ) {
     val hasApiCredentials: Boolean
         get() = userId.isNotBlank() && apiKey.isNotBlank()
 
     val hasAnyLock: Boolean
         get() = biometricLock || customPin.isNotBlank()
+
+    companion object {
+        val DEFAULT_SEARCH_PRESETS = listOf(
+            SearchPreset("p_3d_sound", "3D + Sound", "3d sound", MediaFilter.VIDEOS.name, SortMode.TOP_SCORE.name),
+            SearchPreset("p_top_vid", "Top Videos", "video", MediaFilter.VIDEOS.name, SortMode.TOP_SCORE.name),
+            SearchPreset("p_comics", "HD Comics", "comic english", MediaFilter.IMAGES.name, SortMode.TOP_SCORE.name),
+            SearchPreset("p_animated", "GIF Loops", "animated", MediaFilter.ANIMATED.name, SortMode.TOP_SCORE.name)
+        )
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -101,7 +118,12 @@ class SettingsRepository(private val context: Context) {
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val PURE_AMOLED = booleanPreferencesKey("pure_amoled")
         val DEFAULT_MIN_SCORE = intPreferencesKey("default_min_score")
+        val GRID_VIDEO_PREVIEW = booleanPreferencesKey("grid_video_preview")
+        val GRID_VIDEO_PREVIEW_WIFI_ONLY = booleanPreferencesKey("grid_video_preview_wifi_only")
+        val SEARCH_PRESETS = stringPreferencesKey("search_presets")
     }
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val rawBlacklist = prefs[Keys.BLACKLIST]
@@ -129,6 +151,13 @@ class SettingsRepository(private val context: Context) {
         val readingMode = runCatching {
             ReadingMode.valueOf(prefs[Keys.READING_MODE] ?: ReadingMode.WEBTOON.name)
         }.getOrDefault(ReadingMode.WEBTOON)
+        val rawPresets = prefs[Keys.SEARCH_PRESETS]
+        val searchPresets = if (rawPresets == null) {
+            AppSettings.DEFAULT_SEARCH_PRESETS
+        } else {
+            runCatching { json.decodeFromString<List<SearchPreset>>(rawPresets) }
+                .getOrDefault(AppSettings.DEFAULT_SEARCH_PRESETS)
+        }
 
         AppSettings(
             userId = prefs[Keys.USER_ID] ?: DEFAULT_USER_ID,
@@ -159,7 +188,10 @@ class SettingsRepository(private val context: Context) {
             decoyPin = prefs[Keys.DECOY_PIN].orEmpty(),
             accentTheme = accentTheme,
             pureAmoledBlack = prefs[Keys.PURE_AMOLED] ?: false,
-            defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0
+            defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0,
+            gridVideoPreview = prefs[Keys.GRID_VIDEO_PREVIEW] ?: false,
+            gridVideoPreviewWifiOnly = prefs[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] ?: true,
+            searchPresets = searchPresets
         )
     }
 
@@ -328,6 +360,34 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDefaultMinScore(score: Int) {
         context.dataStore.edit { it[Keys.DEFAULT_MIN_SCORE] = score.coerceAtLeast(0) }
+    }
+
+    suspend fun setGridVideoPreview(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GRID_VIDEO_PREVIEW] = enabled }
+    }
+
+    suspend fun setGridVideoPreviewWifiOnly(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] = enabled }
+    }
+
+    suspend fun addSearchPreset(preset: SearchPreset) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SEARCH_PRESETS]?.let { raw ->
+                runCatching { json.decodeFromString<List<SearchPreset>>(raw) }.getOrNull()
+            } ?: AppSettings.DEFAULT_SEARCH_PRESETS
+            val updated = listOf(preset) + current.filterNot { it.id == preset.id || it.label.equals(preset.label, ignoreCase = true) }
+            prefs[Keys.SEARCH_PRESETS] = json.encodeToString(updated.take(16))
+        }
+    }
+
+    suspend fun removeSearchPreset(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SEARCH_PRESETS]?.let { raw ->
+                runCatching { json.decodeFromString<List<SearchPreset>>(raw) }.getOrNull()
+            } ?: AppSettings.DEFAULT_SEARCH_PRESETS
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.SEARCH_PRESETS] = json.encodeToString(updated)
+        }
     }
 
     companion object {

@@ -121,7 +121,7 @@ class Rule34ApiClient(
         BooruSource.GELBOORU -> fetchGelbooruPosts(tags, page, limit, gelbooruUserId, gelbooruApiKey)
         BooruSource.REALBOORU -> fetchRealbooruPosts(tags, page, limit)
         BooruSource.PAHEAL -> fetchPahealPosts(tags, page, limit)
-        BooruSource.REDGIFS, BooruSource.REDDIT -> emptyList()
+        BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER -> emptyList()
     }
 
     suspend fun fetchPosts(

@@ -1,5 +1,8 @@
 package com.r34browser.app.ui.screens
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,9 +43,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -54,9 +59,11 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -82,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -96,21 +104,32 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.r34browser.app.data.local.CollectionEntity
 import com.r34browser.app.data.local.FollowedCreatorEntity
 import com.r34browser.app.data.local.SavedSearchEntity
 import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.FormatFilter
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
+import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.ui.ExploreUiState
@@ -123,20 +142,26 @@ fun ExploreScreen(
     settings: AppSettings,
     savedSearches: List<SavedSearchEntity>,
     followedCreators: List<FollowedCreatorEntity>,
+    collections: List<CollectionEntity>,
     favoriteIds: Set<Long>,
     downloadingIds: Set<Long>,
     downloadedIds: Set<Long>,
     scrollToTopTrigger: Int,
     onSelectBooru: (BooruSource) -> Unit,
+    onToggleCrossSearch: () -> Unit,
     onSelectSubreddit: (String) -> Unit,
     onAddSubreddit: (String) -> Unit,
     onRemoveSubreddit: (String) -> Unit,
     onOpenForYou: () -> Unit,
+    onTriggerSurpriseRandom: () -> Unit,
     onOpenFollowedCreator: (FollowedCreatorEntity) -> Unit,
     onDeleteFollowedCreator: (String) -> Unit,
     onOpenReels: () -> Unit,
     onOpenSearch: () -> Unit,
     onApplyQuickQuery: (String) -> Unit,
+    onApplySearchPreset: (SearchPreset) -> Unit,
+    onSaveSearchPreset: (String) -> Unit,
+    onRemoveSearchPreset: (String) -> Unit,
     onClearSearch: () -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
@@ -145,8 +170,10 @@ fun ExploreScreen(
     onDownloadPost: (Post) -> Unit,
     onBatchFavorite: (List<Post>) -> Unit,
     onBatchDownload: (List<Post>) -> Unit,
+    onBatchAddToCollection: (List<Post>, Long, String) -> Unit,
     onSortChange: (SortMode) -> Unit,
     onMediaFilterChange: (MediaFilter) -> Unit,
+    onFormatFilterChange: (FormatFilter) -> Unit,
     onToggleLayout: () -> Unit,
     onOpenApiSetup: () -> Unit,
     onOpenWebMode: () -> Unit
@@ -154,10 +181,92 @@ fun ExploreScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
     var showFollowedDialog by remember { mutableStateOf(false) }
+    var showBatchCollectionDialog by remember { mutableStateOf(false) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
     var newSubInput by remember { mutableStateOf("") }
+    var newPresetLabel by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
+    val visiblePosts = state.visiblePosts
+
+    if (showBatchCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatchCollectionDialog = false },
+            title = { Text("Add ${selectedIds.size} post(s) to Collection") },
+            text = {
+                if (collections.isEmpty()) {
+                    Text(
+                        "Create a collection in the Library tab first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        collections.forEach { col ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
+                                        onBatchAddToCollection(chosen, col.id, col.name)
+                                        selectedIds = emptySet()
+                                        showBatchCollectionDialog = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Collections, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(col.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBatchCollectionDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Save Quick Preset") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Saves current tags (${state.displayQuery.ifBlank { "All" }}), filter (${state.mediaFilter.label}), and sort (${state.sortMode.label}) as a 1-tap shortcut.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newPresetLabel,
+                        onValueChange = { newPresetLabel = it },
+                        placeholder = { Text("e.g. Top 3D Loops") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newPresetLabel.isNotBlank()) {
+                            onSaveSearchPreset(newPresetLabel)
+                            newPresetLabel = ""
+                            showSavePresetDialog = false
+                        }
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     if (showFollowedDialog) {
         AlertDialog(
@@ -267,10 +376,10 @@ fun ExploreScreen(
                     )
                     IconButton(
                         onClick = {
-                            selectedIds = if (selectedIds.size == state.posts.size) {
+                            selectedIds = if (selectedIds.size == visiblePosts.size) {
                                 emptySet()
                             } else {
-                                state.posts.map { it.id }.toSet()
+                                visiblePosts.map { it.id }.toSet()
                             }
                         }
                     ) {
@@ -278,8 +387,15 @@ fun ExploreScreen(
                     }
                     IconButton(
                         onClick = {
+                            showBatchCollectionDialog = true
+                        }
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = "Add to collection", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    IconButton(
+                        onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val chosen = state.posts.filter { selectedIds.contains(it.id) }
+                            val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
                             onBatchFavorite(chosen)
                             selectedIds = emptySet()
                         }
@@ -289,7 +405,7 @@ fun ExploreScreen(
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val chosen = state.posts.filter { selectedIds.contains(it.id) }
+                            val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
                             onBatchDownload(chosen)
                             selectedIds = emptySet()
                         }
@@ -332,10 +448,16 @@ fun ExploreScreen(
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = state.displayQuery.ifBlank {
-                                when (settings.activeBooru) {
-                                    BooruSource.REDDIT -> "Search in r/${settings.activeSubreddit}..."
-                                    BooruSource.REDGIFS -> "Search on RedGIFs..."
-                                    else -> "Search ${settings.activeBooru.shortLabel} tags..."
+                                if (state.isCrossSearch) {
+                                    "Cross-Search across 6 sources..."
+                                } else {
+                                    when (settings.activeBooru) {
+                                        BooruSource.REDDIT -> "Search in r/${settings.activeSubreddit}..."
+                                        BooruSource.REDGIFS -> "Search on RedGIFs..."
+                                        BooruSource.KEMONO -> "Search Kemono creators/posts..."
+                                        BooruSource.COOMER -> "Search Coomer creators/posts..."
+                                        else -> "Search ${settings.activeBooru.shortLabel} tags..."
+                                    }
                                 }
                             },
                             color = if (state.displayQuery.isBlank()) {
@@ -454,15 +576,34 @@ fun ExploreScreen(
             }
         }
 
-        // Multi-Booru source selector row
+        // Multi-Booru source selector row (with Cross-Search chip)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(bottom = 2.dp)
         ) {
+            item {
+                FilterChip(
+                    selected = state.isCrossSearch,
+                    onClick = onToggleCrossSearch,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = { Text("All", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                    )
+                )
+            }
             items(BooruSource.entries) { src ->
                 FilterChip(
-                    selected = settings.activeBooru == src,
+                    selected = !state.isCrossSearch && settings.activeBooru == src,
                     onClick = { onSelectBooru(src) },
                     label = { Text(src.shortLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                     colors = FilterChipDefaults.filterChipColors(
@@ -474,7 +615,7 @@ fun ExploreScreen(
         }
 
         // Reddit Subreddit Picker Bar when Reddit source is active
-        if (settings.activeBooru == BooruSource.REDDIT) {
+        if (!state.isCrossSearch && settings.activeBooru == BooruSource.REDDIT) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -509,13 +650,27 @@ fun ExploreScreen(
             }
         }
 
-        // Media Filter Chips + Quick Saved Searches
-        if (settings.activeBooru != BooruSource.REDGIFS) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 6.dp)
-            ) {
+        // Media Filter Chips + Surprise Random + Format Filters + Quick Presets
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 4.dp)
+        ) {
+            item {
+                AssistChip(
+                    onClick = onTriggerSurpriseRandom,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Shuffle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = { Text("Random", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                )
+            }
+            if (settings.activeBooru != BooruSource.REDGIFS || state.isCrossSearch) {
                 items(MediaFilter.entries) { filter ->
                     FilterChip(
                         selected = state.mediaFilter == filter,
@@ -527,62 +682,109 @@ fun ExploreScreen(
                         )
                     )
                 }
-                item {
-                    AssistChip(
-                        onClick = onOpenForYou,
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        label = { Text("For You", fontSize = 12.sp) }
+            }
+            // Quick Format Filters (Vertical, Landscape, Long Comic, With Sound, HD+)
+            items(FormatFilter.entries.filter { it != FormatFilter.ALL }) { fmt ->
+                val isSelected = state.formatFilter == fmt
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onFormatFilterChange(if (isSelected) FormatFilter.ALL else fmt)
+                    },
+                    label = { Text(fmt.label, fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
-                }
-                item {
-                    AssistChip(
-                        onClick = { showFollowedDialog = true },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Notifications,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        label = { Text("Following (${followedCreators.size})", fontSize = 12.sp) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = true,
-                        onClick = { showSortMenu = true },
-                        label = { Text("Sort: ${state.sortMode.label}", fontSize = 12.sp) }
-                    )
-                }
-                items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
-                    AssistChip(
-                        onClick = { onApplyQuickQuery(saved.query) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Bookmark,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = saved.label,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                }
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onOpenForYou,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = { Text("For You", fontSize = 12.sp) }
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = { showFollowedDialog = true },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = { Text("Following (${followedCreators.size})", fontSize = 12.sp) }
+                )
+            }
+            item {
+                FilterChip(
+                    selected = true,
+                    onClick = { showSortMenu = true },
+                    label = { Text("Sort: ${state.sortMode.label}", fontSize = 12.sp) }
+                )
+            }
+            // Pinned Quick Presets
+            items(settings.searchPresets, key = { "preset_${it.id}" }) { preset ->
+                InputChip(
+                    selected = false,
+                    onClick = { onApplySearchPreset(preset) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = Color(0xFFFDE047),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = { Text(preset.label, fontSize = 11.sp, maxLines = 1) },
+                    trailingIcon = {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove preset",
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clickable { onRemoveSearchPreset(preset.id) }
+                        )
+                    }
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = { showSavePresetDialog = true },
+                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                    label = { Text("Preset", fontSize = 11.sp) }
+                )
+            }
+            items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
+                AssistChip(
+                    onClick = { onApplyQuickQuery(saved.query) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = saved.label,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
             }
         }
 
@@ -658,7 +860,7 @@ fun ExploreScreen(
                     }
                 }
 
-                state.posts.isEmpty() -> {
+                visiblePosts.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -670,11 +872,19 @@ fun ExploreScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Try different tags or check your blacklist in Settings.",
+                                if (state.formatFilter != FormatFilter.ALL) {
+                                    "No loaded posts match the \"${state.formatFilter.label}\" filter."
+                                } else {
+                                    "Try different tags or check your blacklist in Settings."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (state.queryTags.isNotEmpty()) {
+                            if (state.formatFilter != FormatFilter.ALL) {
+                                OutlinedButton(onClick = { onFormatFilterChange(FormatFilter.ALL) }) {
+                                    Text("Reset format filter")
+                                }
+                            } else if (state.queryTags.isNotEmpty()) {
                                 OutlinedButton(onClick = onClearSearch) {
                                     Text("Reset search")
                                 }
@@ -685,17 +895,20 @@ fun ExploreScreen(
 
                 settings.layoutMode == LayoutMode.GRID -> {
                     PostsStaggeredGrid(
-                        posts = state.posts,
+                        posts = visiblePosts,
                         columns = settings.gridColumns,
                         favoriteIds = favoriteIds,
                         downloadedIds = downloadedIds,
                         selectedIds = selectedIds,
+                        showSourceBadge = state.isCrossSearch,
+                        enableVideoPreview = settings.gridVideoPreview,
+                        videoPreviewWifiOnly = settings.gridVideoPreviewWifiOnly,
                         isLoadingMore = state.isLoadingMore,
                         endReached = state.endReached,
                         scrollToTopTrigger = scrollToTopTrigger,
                         showScrollToTopButton = true,
                         onPostClick = { idx ->
-                            val clickedPost = state.posts[idx]
+                            val clickedPost = visiblePosts[idx]
                             if (isSelectionMode) {
                                 selectedIds = if (selectedIds.contains(clickedPost.id)) {
                                     selectedIds - clickedPost.id
@@ -720,7 +933,7 @@ fun ExploreScreen(
 
                 else -> {
                     PostsVerticalFeed(
-                        posts = state.posts,
+                        posts = visiblePosts,
                         dataSaver = settings.dataSaver,
                         favoriteIds = favoriteIds,
                         downloadingIds = downloadingIds,
@@ -742,6 +955,15 @@ fun ExploreScreen(
     }
 }
 
+private fun isOnWifi(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PostsStaggeredGrid(
     posts: List<Post>,
@@ -749,6 +971,9 @@ fun PostsStaggeredGrid(
     favoriteIds: Set<Long>,
     downloadedIds: Set<Long> = emptySet(),
     selectedIds: Set<Long> = emptySet(),
+    showSourceBadge: Boolean = false,
+    enableVideoPreview: Boolean = false,
+    videoPreviewWifiOnly: Boolean = true,
     isLoadingMore: Boolean,
     endReached: Boolean,
     scrollToTopTrigger: Int = 0,
@@ -760,6 +985,66 @@ fun PostsStaggeredGrid(
 ) {
     val gridState = rememberLazyStaggeredGridState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+
+    // Adaptive columns for Landscape, Tablets, Foldables, and Samsung DeX
+    val adaptiveColumns = remember(columns, config.screenWidthDp) {
+        val base = columns.coerceIn(2, 4)
+        when {
+            config.screenWidthDp >= 900 -> (base + 3).coerceIn(4, 6)
+            config.screenWidthDp >= 600 -> (base + 2).coerceIn(3, 5)
+            else -> base
+        }
+    }
+
+    val previewAllowed = remember(enableVideoPreview, videoPreviewWifiOnly) {
+        enableVideoPreview && (!videoPreviewWifiOnly || isOnWifi(context))
+    }
+
+    val previewPlayer = remember(previewAllowed) {
+        if (!previewAllowed) {
+            null
+        } else {
+            ExoPlayer.Builder(context).build().apply {
+                volume = 0f
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+            }
+        }
+    }
+
+    DisposableEffect(previewPlayer) {
+        onDispose { previewPlayer?.release() }
+    }
+
+    val activePreviewPostId by remember(posts, previewAllowed) {
+        derivedStateOf {
+            if (!previewAllowed || gridState.isScrollInProgress) return@derivedStateOf null
+            val visibleIndices = gridState.layoutInfo.visibleItemsInfo.map { it.index }
+            visibleIndices.firstNotNullOfOrNull { idx ->
+                val p = posts.getOrNull(idx)
+                if (p != null && p.mediaType == MediaType.VIDEO && !p.fileUrl.contains(".m3u8", ignoreCase = true)) {
+                    p.id
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(activePreviewPostId, previewPlayer) {
+        val player = previewPlayer ?: return@LaunchedEffect
+        val target = posts.firstOrNull { it.id == activePreviewPostId }
+        if (target != null) {
+            val url = target.sampleUrl.ifBlank { target.fileUrl }
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.prepare()
+            player.playWhenReady = true
+        } else {
+            player.pause()
+        }
+    }
 
     val showBackToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
@@ -784,7 +1069,7 @@ fun PostsStaggeredGrid(
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyVerticalStaggeredGrid(
-            columns = StaggeredGridCells.Fixed(columns.coerceIn(2, 4)),
+            columns = StaggeredGridCells.Fixed(adaptiveColumns),
             state = gridState,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -797,6 +1082,8 @@ fun PostsStaggeredGrid(
                     isFavorite = favoriteIds.contains(post.id),
                     isDownloaded = !post.isLocalFile && downloadedIds.contains(post.id),
                     isSelected = selectedIds.contains(post.id),
+                    showSourceBadge = showSourceBadge,
+                    previewPlayer = if (activePreviewPostId == post.id) previewPlayer else null,
                     onClick = { onPostClick(index) },
                     onLongClick = onPostLongClick?.let { handler -> { handler(post) } }
                 )
@@ -843,12 +1130,15 @@ fun PostsStaggeredGrid(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PostGridCard(
     post: Post,
     isFavorite: Boolean,
     isDownloaded: Boolean = false,
     isSelected: Boolean = false,
+    showSourceBadge: Boolean = false,
+    previewPlayer: ExoPlayer? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -880,6 +1170,40 @@ fun PostGridCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+
+        if (previewPlayer != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        player = previewPlayer
+                    }
+                },
+                update = { view ->
+                    if (view.player !== previewPlayer) view.player = previewPlayer
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (showSourceBadge && !isSelected) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.72f)
+            ) {
+                Text(
+                    text = post.booruSource.shortLabel,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
 
         if (isSelected) {
             Box(

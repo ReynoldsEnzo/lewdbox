@@ -12,7 +12,9 @@ enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: S
     E621("e621", "e621", "https://e621.net"),
     GELBOORU("Gelbooru", "Gelbooru", "https://gelbooru.com"),
     REALBOORU("Realbooru", "Real", "https://realbooru.com"),
-    PAHEAL("R34 Paheal", "Paheal", "https://rule34.paheal.net");
+    PAHEAL("R34 Paheal", "Paheal", "https://rule34.paheal.net"),
+    KEMONO("Kemono", "Kemono", "https://kemono.cr"),
+    COOMER("Coomer", "Coomer", "https://coomer.st");
 
     companion object {
         fun fromName(name: String?): BooruSource =
@@ -23,6 +25,7 @@ enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: S
 enum class DoujinSource(val label: String, val baseUrl: String) {
     NHENTAI("nhentai", "https://nhentai.net"),
     HENTAIFOX("HentaiFox", "https://hentaifox.com"),
+    IMHENTAI("IMHentai", "https://imhentai.xxx"),
     EHENTAI("E-Hentai", "https://e-hentai.org");
 
     companion object {
@@ -81,6 +84,43 @@ enum class MediaFilter(val label: String, val tagModifier: String?) {
     IMAGES("Images", "-video -animated"),
     VIDEOS("Videos", "video"),
     ANIMATED("Animated / GIF", "animated")
+}
+
+enum class FormatFilter(val label: String) {
+    ALL("All"),
+    VERTICAL("Vertical"),
+    LANDSCAPE("Landscape"),
+    LONG_COMIC("Long Comic"),
+    SOUND_VIDEO("With Sound"),
+    HD("HD+")
+}
+
+@Serializable
+data class SearchPreset(
+    val id: String,
+    val label: String,
+    val query: String,
+    val mediaFilterName: String = MediaFilter.ALL.name,
+    val sortModeName: String = SortMode.TOP_SCORE.name
+) {
+    val mediaFilter: MediaFilter
+        get() = runCatching { MediaFilter.valueOf(mediaFilterName) }.getOrDefault(MediaFilter.ALL)
+
+    val sortMode: SortMode
+        get() = runCatching { SortMode.valueOf(sortModeName) }.getOrDefault(SortMode.TOP_SCORE)
+}
+
+data class StorageBreakdown(
+    val cacheBytes: Long = 0L,
+    val publicDownloadsBytes: Long = 0L,
+    val publicDownloadsCount: Int = 0,
+    val privateDownloadsBytes: Long = 0L,
+    val privateDownloadsCount: Int = 0,
+    val doujinsBytes: Long = 0L,
+    val doujinsCount: Int = 0
+) {
+    val totalBytes: Long
+        get() = cacheBytes + publicDownloadsBytes + privateDownloadsBytes + doujinsBytes
 }
 
 enum class LayoutMode(val label: String) {
@@ -161,6 +201,21 @@ data class Post(
             width > 0 && height > 0 &&
             (height.toFloat() / width.toFloat()) >= 2.0f
 
+    fun matchesFormatFilter(filter: FormatFilter): Boolean = when (filter) {
+        FormatFilter.ALL -> true
+        FormatFilter.VERTICAL -> width > 0 && height > 0 && height.toFloat() > width.toFloat() * 1.15f
+        FormatFilter.LANDSCAPE -> width > 0 && height > 0 && width.toFloat() > height.toFloat() * 1.15f
+        FormatFilter.LONG_COMIC -> isLongStripComic || tags.any { it.contains("comic", ignoreCase = true) || it.contains("long_image", ignoreCase = true) }
+        FormatFilter.SOUND_VIDEO -> mediaType == MediaType.VIDEO && (
+            hasSound ||
+                booruSource == BooruSource.REDGIFS ||
+                booruSource == BooruSource.REDDIT ||
+                booruSource == BooruSource.KEMONO ||
+                booruSource == BooruSource.COOMER
+            )
+        FormatFilter.HD -> maxOf(width, height) >= 1280 || (width == 0 && height == 0 && mediaType == MediaType.VIDEO)
+    }
+
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) {
             (width.toFloat() / height.toFloat()).coerceIn(0.45f, 2.2f)
@@ -189,6 +244,8 @@ data class Post(
             BooruSource.GELBOORU -> "https://gelbooru.com/index.php?page=post&s=view&id=$id"
             BooruSource.REALBOORU -> "https://realbooru.com/index.php?page=post&s=view&id=$id"
             BooruSource.PAHEAL -> "https://rule34.paheal.net/post/view/$id"
+            BooruSource.KEMONO -> source.takeIf { it.startsWith("http") } ?: "https://kemono.cr/"
+            BooruSource.COOMER -> source.takeIf { it.startsWith("http") } ?: "https://coomer.st/"
         }
 
     val rawTags: String
@@ -250,6 +307,7 @@ data class DoujinSummary(
         get() = when (source) {
             DoujinSource.NHENTAI -> "https://nhentai.net/g/$id/"
             DoujinSource.HENTAIFOX -> "https://hentaifox.com/gallery/$id/"
+            DoujinSource.IMHENTAI -> "https://imhentai.xxx/gallery/$id/"
             DoujinSource.EHENTAI -> "https://e-hentai.org/g/$id/$token/"
         }
 }

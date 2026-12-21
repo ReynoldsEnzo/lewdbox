@@ -31,6 +31,7 @@ import com.r34browser.app.data.model.DoujinLanguage
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.data.model.DownloadTaskProgress
+import com.r34browser.app.data.model.FormatFilter
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.MediaType
@@ -38,12 +39,17 @@ import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
 import com.r34browser.app.data.model.PostNote
 import com.r34browser.app.data.model.ReadingMode
+import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.model.SortMode
+import com.r34browser.app.data.model.StorageBreakdown
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.model.TagSuggestion
 import com.r34browser.app.data.prefs.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,6 +58,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -59,11 +66,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.random.Random
 
 data class ExploreUiState(
     val queryTags: List<String> = emptyList(),
     val sortMode: SortMode = SortMode.TOP_SCORE,
     val mediaFilter: MediaFilter = MediaFilter.ALL,
+    val formatFilter: FormatFilter = FormatFilter.ALL,
+    val isCrossSearch: Boolean = false,
     val posts: List<Post> = emptyList(),
     val currentPage: Int = 0,
     val isLoading: Boolean = false,
@@ -75,6 +85,9 @@ data class ExploreUiState(
 ) {
     val displayQuery: String
         get() = queryTags.joinToString(" ")
+
+    val visiblePosts: List<Post>
+        get() = if (formatFilter == FormatFilter.ALL) posts else posts.filter { it.matchesFormatFilter(formatFilter) }
 }
 
 data class ReelsUiState(
@@ -121,6 +134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val api = app.apiClient
     private val redGifsApi = app.redGifsApiClient
     private val redditApi = app.redditApiClient
+    private val kemonoApi = app.kemonoApiClient
     private val doujinApi = app.doujinApiClient
     private val dao = app.database.appDao()
     private val settingsRepo = app.settingsRepository
@@ -242,6 +256,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val followedCreators: StateFlow<List<FollowedCreatorEntity>> = dao.observeFollowedCreators()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val storageBreakdown: StateFlow<StorageBreakdown> = combine(
+        _cacheSizeBytes,
+        downloadedMedia,
+        downloadedDoujins
+    ) { cacheBytes, mediaList, doujinList ->
+        val publicFiles = mediaList.filterNot { it.isPrivate }
+        val privateFiles = mediaList.filter { it.isPrivate }
+        StorageBreakdown(
+            cacheBytes = cacheBytes,
+            publicDownloadsBytes = publicFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
+            publicDownloadsCount = publicFiles.size,
+            privateDownloadsBytes = privateFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
+            privateDownloadsCount = privateFiles.size,
+            doujinsBytes = doujinList.sumOf { it.totalSizeBytes.coerceAtLeast(0L) },
+            doujinsCount = doujinList.size
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StorageBreakdown())
+
     private var autocompleteJob: Job? = null
     private var fetchJob: Job? = null
     private var doujinFetchJob: Job? = null
@@ -333,32 +365,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val stateNow = _exploreState.value
-                val fetched = when (currentSettings.activeBooru) {
-                    BooruSource.REDGIFS -> redGifsApi.fetchPosts(
-                        query = stateNow.displayQuery,
-                        sortMode = stateNow.sortMode,
-                        page = nextPage,
-                        count = 30
-                    )
-                    BooruSource.REDDIT -> redditApi.fetchPosts(
-                        subreddit = currentSettings.activeSubreddit,
-                        query = stateNow.displayQuery,
-                        sortMode = stateNow.sortMode,
-                        page = nextPage,
-                        videosOnly = stateNow.mediaFilter == MediaFilter.VIDEOS
-                    )
-                    else -> {
-                        val effectiveTags = buildEffectiveTags(stateNow, currentSettings)
-                        api.fetchPostsForSource(
-                            source = currentSettings.activeBooru,
-                            tags = effectiveTags,
+                val fetched = if (stateNow.isCrossSearch) {
+                    fetchCrossSearchPosts(stateNow, currentSettings, nextPage)
+                } else {
+                    when (currentSettings.activeBooru) {
+                        BooruSource.REDGIFS -> redGifsApi.fetchPosts(
+                            query = stateNow.displayQuery,
+                            sortMode = stateNow.sortMode,
                             page = nextPage,
-                            limit = 40,
-                            r34UserId = currentSettings.userId,
-                            r34ApiKey = currentSettings.apiKey,
-                            gelbooruUserId = currentSettings.gelbooruUserId,
-                            gelbooruApiKey = currentSettings.gelbooruApiKey
+                            count = 30
                         )
+                        BooruSource.REDDIT -> redditApi.fetchPosts(
+                            subreddit = currentSettings.activeSubreddit,
+                            query = stateNow.displayQuery,
+                            sortMode = stateNow.sortMode,
+                            page = nextPage,
+                            videosOnly = stateNow.mediaFilter == MediaFilter.VIDEOS
+                        )
+                        BooruSource.KEMONO, BooruSource.COOMER -> kemonoApi.fetchPosts(
+                            source = currentSettings.activeBooru,
+                            query = stateNow.displayQuery,
+                            sortMode = stateNow.sortMode,
+                            mediaFilter = stateNow.mediaFilter,
+                            page = nextPage
+                        )
+                        else -> {
+                            val effectiveTags = buildEffectiveTags(stateNow, currentSettings)
+                            api.fetchPostsForSource(
+                                source = currentSettings.activeBooru,
+                                tags = effectiveTags,
+                                page = nextPage,
+                                limit = 40,
+                                r34UserId = currentSettings.userId,
+                                r34ApiKey = currentSettings.apiKey,
+                                gelbooruUserId = currentSettings.gelbooruUserId,
+                                gelbooruApiKey = currentSettings.gelbooruApiKey
+                            )
+                        }
                     }
                 }
 
@@ -416,12 +459,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun fetchCrossSearchPosts(
+        state: ExploreUiState,
+        s: AppSettings,
+        page: Int
+    ): List<Post> = coroutineScope {
+        val q = state.displayQuery
+        val tasks = mutableListOf(
+            async {
+                runCatching {
+                    val r34Tags = buildEffectiveTags(state, s.copy(activeBooru = BooruSource.RULE34))
+                    api.fetchPostsForSource(
+                        source = BooruSource.RULE34,
+                        tags = r34Tags,
+                        page = page,
+                        limit = 15,
+                        r34UserId = s.userId,
+                        r34ApiKey = s.apiKey,
+                        gelbooruUserId = s.gelbooruUserId,
+                        gelbooruApiKey = s.gelbooruApiKey
+                    )
+                }.getOrDefault(emptyList())
+            },
+            async {
+                runCatching {
+                    val danTags = buildEffectiveTags(state, s.copy(activeBooru = BooruSource.DANBOORU))
+                    api.fetchPostsForSource(
+                        source = BooruSource.DANBOORU,
+                        tags = danTags,
+                        page = page,
+                        limit = 15,
+                        r34UserId = "",
+                        r34ApiKey = "",
+                        gelbooruUserId = "",
+                        gelbooruApiKey = ""
+                    )
+                }.getOrDefault(emptyList())
+            },
+            async {
+                runCatching {
+                    redGifsApi.fetchPosts(query = q, sortMode = state.sortMode, page = page, count = 12)
+                }.getOrDefault(emptyList())
+            },
+            async {
+                runCatching {
+                    redditApi.fetchPosts(
+                        subreddit = s.activeSubreddit,
+                        query = q,
+                        sortMode = state.sortMode,
+                        page = page,
+                        videosOnly = state.mediaFilter == MediaFilter.VIDEOS
+                    ).take(12)
+                }.getOrDefault(emptyList())
+            },
+            async {
+                runCatching {
+                    val e621Tags = buildEffectiveTags(state, s.copy(activeBooru = BooruSource.E621))
+                    api.fetchPostsForSource(
+                        source = BooruSource.E621,
+                        tags = e621Tags,
+                        page = page,
+                        limit = 12,
+                        r34UserId = "",
+                        r34ApiKey = "",
+                        gelbooruUserId = "",
+                        gelbooruApiKey = ""
+                    )
+                }.getOrDefault(emptyList())
+            },
+            async {
+                runCatching {
+                    kemonoApi.fetchPosts(
+                        source = BooruSource.KEMONO,
+                        query = q,
+                        sortMode = state.sortMode,
+                        mediaFilter = state.mediaFilter,
+                        page = page
+                    ).take(10)
+                }.getOrDefault(emptyList())
+            }
+        )
+
+        val buckets = tasks.awaitAll().filter { it.isNotEmpty() }
+        if (buckets.isEmpty()) return@coroutineScope emptyList()
+
+        // Interleave round-robin across sources so results feel rich and balanced
+        val interleaved = mutableListOf<Post>()
+        val seenIds = HashSet<Long>()
+        val maxLen = buckets.maxOf { it.size }
+        for (i in 0 until maxLen) {
+            for (bucket in buckets) {
+                val p = bucket.getOrNull(i) ?: continue
+                if (seenIds.add(p.id)) {
+                    interleaved.add(p)
+                }
+            }
+        }
+        interleaved
+    }
+
+    fun toggleCrossSearch(enabled: Boolean? = null) {
+        val target = enabled ?: !_exploreState.value.isCrossSearch
+        if (_exploreState.value.isCrossSearch == target) return
+        _exploreState.update { it.copy(isCrossSearch = target, posts = emptyList(), endReached = false) }
+        _snackbarEvents.tryEmit(
+            if (target) "Multi-Source Cross-Search enabled (6 sources)" else "Switched back to ${settings.value.activeBooru.label}"
+        )
+        loadPosts(reset = true)
+    }
+
+    fun setFormatFilter(filter: FormatFilter) {
+        if (_exploreState.value.formatFilter == filter) return
+        _exploreState.update { it.copy(formatFilter = filter) }
+    }
+
+    fun triggerSurpriseRandom() {
+        val current = _exploreState.value
+        val favs = favorites.value
+        val s = settings.value
+
+        // On sources supporting random sort, jump to RANDOM; otherwise randomize page/order or pick a favorite tag
+        if (current.queryTags.isEmpty() && favs.size >= 3 && Random.nextBoolean()) {
+            val stopWords = setOf(
+                "1girl", "1boy", "solo", "highres", "absurdres", "sound", "video", "animated",
+                "mp4", "webm", "explicit", "nsfw", "nude", "female", "male", "long_hair", "breasts"
+            )
+            val candidates = favs.flatMap { it.tags }
+                .map { it.lowercase() }
+                .filter { it.length >= 3 && it !in stopWords && !it.startsWith("r/") }
+                .distinct()
+            val pick = candidates.randomOrNull()
+            if (pick != null) {
+                _exploreState.update { it.copy(queryTags = listOf(pick), sortMode = SortMode.RANDOM, endReached = false) }
+                _snackbarEvents.tryEmit("Surprise! Random feed for \"$pick\"")
+                loadPosts(reset = true)
+                return
+            }
+        }
+
+        _exploreState.update { it.copy(sortMode = SortMode.RANDOM, endReached = false) }
+        _snackbarEvents.tryEmit("Surprise! Loading random ${if (current.isCrossSearch) "multi-source" else s.activeBooru.shortLabel} feed")
+        loadPosts(reset = true)
+    }
+
+    fun applySearchPreset(preset: SearchPreset) {
+        val tags = preset.query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        _exploreState.update {
+            it.copy(
+                queryTags = tags,
+                mediaFilter = preset.mediaFilter,
+                sortMode = preset.sortMode,
+                endReached = false
+            )
+        }
+        _snackbarEvents.tryEmit("Applied preset \"${preset.label}\"")
+        loadPosts(reset = true)
+    }
+
+    fun saveCurrentAsPreset(label: String) {
+        val cleanLabel = label.trim()
+        if (cleanLabel.isBlank()) return
+        val state = _exploreState.value
+        viewModelScope.launch {
+            settingsRepo.addSearchPreset(
+                SearchPreset(
+                    id = "preset_${System.currentTimeMillis()}",
+                    label = cleanLabel,
+                    query = state.displayQuery,
+                    mediaFilterName = state.mediaFilter.name,
+                    sortModeName = state.sortMode.name
+                )
+            )
+            _snackbarEvents.tryEmit("Saved preset \"$cleanLabel\"")
+        }
+    }
+
+    fun removeSearchPreset(id: String) = viewModelScope.launch {
+        settingsRepo.removeSearchPreset(id)
+        _snackbarEvents.tryEmit("Preset removed")
+    }
+
     fun setActiveBooru(source: BooruSource) {
-        if (settings.value.activeBooru == source) return
+        if (settings.value.activeBooru == source && !_exploreState.value.isCrossSearch) return
         viewModelScope.launch {
             settingsRepo.setActiveBooru(source)
             delay(80)
-            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            _exploreState.update { it.copy(isCrossSearch = false, posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
         }
     }
@@ -484,6 +707,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sortMode = _exploreState.value.sortMode,
                         page = nextPage,
                         videosOnly = true
+                    )
+                    BooruSource.KEMONO, BooruSource.COOMER -> kemonoApi.fetchPosts(
+                        source = s.activeBooru,
+                        query = _exploreState.value.displayQuery,
+                        sortMode = _exploreState.value.sortMode,
+                        mediaFilter = MediaFilter.VIDEOS,
+                        page = nextPage
                     )
                     else -> {
                         val baseTags = _exploreState.value.queryTags.toMutableList()
@@ -995,6 +1225,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addMultipleToCollection(posts: List<Post>, collectionId: Long, collectionName: String) {
+        viewModelScope.launch {
+            val valid = posts.filterNot { it.isLocalFile }
+            valid.forEach { post ->
+                dao.upsertFavorite(post.toFavoriteEntity())
+                dao.addPostToCollection(CollectionPostCrossRef(collectionId = collectionId, postId = post.id))
+            }
+            _snackbarEvents.tryEmit("Added ${valid.size} post(s) to \"$collectionName\"")
+        }
+    }
+
+    fun captureVideoSnapshot(post: Post, positionMs: Long) {
+        viewModelScope.launch {
+            _snackbarEvents.tryEmit("Capturing HD video frame...")
+            val res = downloader.saveVideoFrameSnapshot(post, positionMs, settings.value.hideFromGallery)
+            res.onSuccess { outcome ->
+                dao.upsertDownloadedMedia(outcome.entity)
+                _snackbarEvents.tryEmit(outcome.message)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit("Snapshot error: ${err.message}")
+            }
+        }
+    }
+
     fun downloadPost(post: Post) {
         if (post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
         viewModelScope.launch {
@@ -1259,6 +1513,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setAccentTheme(theme: AccentTheme) = viewModelScope.launch { settingsRepo.setAccentTheme(theme) }
     fun setPureAmoledBlack(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPureAmoledBlack(enabled) }
+    fun setGridVideoPreview(enabled: Boolean) = viewModelScope.launch { settingsRepo.setGridVideoPreview(enabled) }
+    fun setGridVideoPreviewWifiOnly(enabled: Boolean) = viewModelScope.launch { settingsRepo.setGridVideoPreviewWifiOnly(enabled) }
+
+    fun deleteLargestDownloads(limit: Int = 10) {
+        viewModelScope.launch {
+            val largest = downloadedMedia.value
+                .sortedByDescending { it.fileSizeBytes }
+                .take(limit)
+            if (largest.isEmpty()) {
+                _snackbarEvents.tryEmit("No downloaded files to delete")
+                return@launch
+            }
+            var freed = 0L
+            largest.forEach { item ->
+                downloader.deleteDownloadedMedia(item)
+                dao.deleteDownloadedMedia(item.id)
+                freed += item.fileSizeBytes.coerceAtLeast(0L)
+            }
+            _snackbarEvents.tryEmit("Deleted ${largest.size} largest file(s) (${freed / (1024 * 1024)} MB freed)")
+        }
+    }
+
+    fun deleteOldDownloads(olderThanDays: Int = 30) {
+        viewModelScope.launch {
+            val cutoff = System.currentTimeMillis() - olderThanDays * 24L * 60L * 60L * 1000L
+            val oldItems = downloadedMedia.value.filter { it.downloadedAt in 1L..cutoff }
+            if (oldItems.isEmpty()) {
+                _snackbarEvents.tryEmit("No downloads older than $olderThanDays days")
+                return@launch
+            }
+            oldItems.forEach { item ->
+                downloader.deleteDownloadedMedia(item)
+                dao.deleteDownloadedMedia(item.id)
+            }
+            _snackbarEvents.tryEmit("Cleaned up ${oldItems.size} file(s) older than $olderThanDays days")
+        }
+    }
+
+    fun clearAllOfflineDoujins() {
+        viewModelScope.launch {
+            val all = downloadedDoujins.value
+            if (all.isEmpty()) {
+                _snackbarEvents.tryEmit("No offline manga to delete")
+                return@launch
+            }
+            all.forEach { entity ->
+                downloader.deleteOfflineDoujin(entity)
+                dao.deleteDownloadedDoujin(entity.uniqueKey)
+            }
+            _snackbarEvents.tryEmit("Deleted ${all.size} offline manga(s)")
+        }
+    }
 
     fun setDiscreetIcon(enabled: Boolean) {
         viewModelScope.launch {

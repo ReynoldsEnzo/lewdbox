@@ -41,6 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -372,7 +375,7 @@ private fun R34BrowserRoot(
     val doujinProgressMap by viewModel.doujinProgressMap.collectAsState()
     val activeDownloadTasks by viewModel.activeDownloadTasks.collectAsState()
     val isImportingFavorites by viewModel.isImportingFavorites.collectAsState()
-    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
+    val storageBreakdown by viewModel.storageBreakdown.collectAsState()
     var exploreScrollToTopTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -387,83 +390,95 @@ private fun R34BrowserRoot(
         onRouteChanged(currentRoute)
     }
 
-    val showBottomBar = currentRoute in setOf(
+    val showNavChrome = currentRoute in setOf(
         Routes.EXPLORE,
         Routes.DOUJINS,
         Routes.LIBRARY,
         Routes.DOWNLOADS,
         Routes.SETTINGS
     )
+    val configuration = LocalConfiguration.current
+    val useNavigationRail = configuration.screenWidthDp >= 600
+
+    val navigateToTopTab: (String) -> Unit = { route ->
+        when (route) {
+            Routes.EXPLORE -> {
+                if (currentRoute == Routes.EXPLORE) {
+                    exploreScrollToTopTrigger++
+                } else {
+                    navController.navigate(Routes.EXPLORE) {
+                        popUpTo(Routes.EXPLORE) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            }
+            Routes.DOUJINS -> {
+                viewModel.ensureDoujinsLoaded()
+                navController.navigate(Routes.DOUJINS) {
+                    popUpTo(Routes.EXPLORE) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            Routes.DOWNLOADS -> {
+                viewModel.syncExistingDownloads()
+                navController.navigate(Routes.DOWNLOADS) {
+                    popUpTo(Routes.EXPLORE) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            Routes.SETTINGS -> {
+                viewModel.refreshCacheSize()
+                navController.navigate(Routes.SETTINGS) {
+                    popUpTo(Routes.EXPLORE) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            else -> {
+                navController.navigate(route) {
+                    popUpTo(Routes.EXPLORE) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (showBottomBar) {
+            if (showNavChrome && !useNavigationRail) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     NavigationBarItem(
                         selected = currentRoute == Routes.EXPLORE,
-                        onClick = {
-                            if (currentRoute == Routes.EXPLORE) {
-                                exploreScrollToTopTrigger++
-                            } else {
-                                navController.navigate(Routes.EXPLORE) {
-                                    popUpTo(Routes.EXPLORE) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        },
+                        onClick = { navigateToTopTab(Routes.EXPLORE) },
                         icon = { Icon(Icons.Default.Explore, contentDescription = "Explore") },
                         label = { Text("Explore", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.DOUJINS,
-                        onClick = {
-                            viewModel.ensureDoujinsLoaded()
-                            navController.navigate(Routes.DOUJINS) {
-                                popUpTo(Routes.EXPLORE) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTopTab(Routes.DOUJINS) },
                         icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
                         label = { Text("Manga", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.LIBRARY,
-                        onClick = {
-                            navController.navigate(Routes.LIBRARY) {
-                                popUpTo(Routes.EXPLORE) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTopTab(Routes.LIBRARY) },
                         icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Favorites") },
                         label = { Text("Favorites", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.DOWNLOADS,
-                        onClick = {
-                            viewModel.syncExistingDownloads()
-                            navController.navigate(Routes.DOWNLOADS) {
-                                popUpTo(Routes.EXPLORE) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTopTab(Routes.DOWNLOADS) },
                         icon = { Icon(Icons.Default.Download, contentDescription = "Downloads") },
                         label = { Text("Downloads", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.SETTINGS,
-                        onClick = {
-                            viewModel.refreshCacheSize()
-                            navController.navigate(Routes.SETTINGS) {
-                                popUpTo(Routes.EXPLORE) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTopTab(Routes.SETTINGS) },
                         icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
                         label = { Text("Settings", fontSize = 11.sp) }
                     )
@@ -480,26 +495,66 @@ private fun R34BrowserRoot(
                 .padding(innerPadding)
         }
 
-        NavHost(
-            navController = navController,
-            startDestination = Routes.EXPLORE,
-            modifier = contentModifier
-        ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (showNavChrome && useNavigationRail) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    Spacer(Modifier.height(12.dp))
+                    NavigationRailItem(
+                        selected = currentRoute == Routes.EXPLORE,
+                        onClick = { navigateToTopTab(Routes.EXPLORE) },
+                        icon = { Icon(Icons.Default.Explore, contentDescription = "Explore") },
+                        label = { Text("Explore", fontSize = 11.sp) }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == Routes.DOUJINS,
+                        onClick = { navigateToTopTab(Routes.DOUJINS) },
+                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
+                        label = { Text("Manga", fontSize = 11.sp) }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == Routes.LIBRARY,
+                        onClick = { navigateToTopTab(Routes.LIBRARY) },
+                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Favorites") },
+                        label = { Text("Favorites", fontSize = 11.sp) }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == Routes.DOWNLOADS,
+                        onClick = { navigateToTopTab(Routes.DOWNLOADS) },
+                        icon = { Icon(Icons.Default.Download, contentDescription = "Downloads") },
+                        label = { Text("Downloads", fontSize = 10.sp) }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == Routes.SETTINGS,
+                        onClick = { navigateToTopTab(Routes.SETTINGS) },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                        label = { Text("Settings", fontSize = 11.sp) }
+                    )
+                }
+            }
+
+            NavHost(
+                navController = navController,
+                startDestination = Routes.EXPLORE,
+                modifier = contentModifier.weight(1f)
+            ) {
             composable(Routes.EXPLORE) {
                 ExploreScreen(
                     state = exploreState,
                     settings = settings,
                     savedSearches = if (isDecoySafeMode) emptyList() else savedSearches,
                     followedCreators = if (isDecoySafeMode) emptyList() else followedCreators,
+                    collections = if (isDecoySafeMode) emptyList() else collections,
                     favoriteIds = if (isDecoySafeMode) emptySet() else favoriteIds,
                     downloadingIds = downloadingIds,
                     downloadedIds = if (isDecoySafeMode) emptySet() else downloadedIds,
                     scrollToTopTrigger = exploreScrollToTopTrigger,
                     onSelectBooru = { viewModel.setActiveBooru(it) },
+                    onToggleCrossSearch = { viewModel.toggleCrossSearch() },
                     onSelectSubreddit = { viewModel.selectSubreddit(it) },
                     onAddSubreddit = { viewModel.addSavedSubreddit(it) },
                     onRemoveSubreddit = { viewModel.removeSavedSubreddit(it) },
                     onOpenForYou = { viewModel.loadForYouRecommendations() },
+                    onTriggerSurpriseRandom = { viewModel.triggerSurpriseRandom() },
                     onOpenFollowedCreator = { viewModel.openFollowedCreator(it) },
                     onDeleteFollowedCreator = { viewModel.deleteFollowedCreator(it) },
                     onOpenReels = {
@@ -510,15 +565,21 @@ private fun R34BrowserRoot(
                     onApplyQuickQuery = { query ->
                         viewModel.applySearchTags(query.split(Regex("\\s+")).filter { it.isNotBlank() })
                     },
+                    onApplySearchPreset = { viewModel.applySearchPreset(it) },
+                    onSaveSearchPreset = { viewModel.saveCurrentAsPreset(it) },
+                    onRemoveSearchPreset = { viewModel.removeSearchPreset(it) },
                     onClearSearch = { viewModel.applySearchTags(emptyList()) },
                     onRefresh = { viewModel.loadPosts(reset = true, isPullToRefresh = true) },
                     onLoadMore = { viewModel.loadPosts(reset = false) },
                     onPostClick = { index ->
+                        val activeList = exploreState.visiblePosts
                         viewModel.openViewer(
-                            posts = exploreState.posts,
+                            posts = activeList,
                             index = index,
-                            sourceTitle = exploreState.displayQuery.ifBlank { settings.activeBooru.label },
-                            fromExplore = true
+                            sourceTitle = exploreState.displayQuery.ifBlank {
+                                if (exploreState.isCrossSearch) "All Sources" else settings.activeBooru.label
+                            },
+                            fromExplore = exploreState.formatFilter == com.r34browser.app.data.model.FormatFilter.ALL
                         )
                         navController.navigate(Routes.VIEWER)
                     },
@@ -526,8 +587,12 @@ private fun R34BrowserRoot(
                     onDownloadPost = { viewModel.downloadPost(it) },
                     onBatchFavorite = { viewModel.addMultipleToFavorites(it) },
                     onBatchDownload = { viewModel.downloadMultiplePosts(it) },
+                    onBatchAddToCollection = { posts, colId, colName ->
+                        viewModel.addMultipleToCollection(posts, colId, colName)
+                    },
                     onSortChange = { viewModel.setSortMode(it) },
                     onMediaFilterChange = { viewModel.setMediaFilter(it) },
+                    onFormatFilterChange = { viewModel.setFormatFilter(it) },
                     onToggleLayout = {
                         val next = if (settings.layoutMode == LayoutMode.GRID) LayoutMode.FEED else LayoutMode.GRID
                         viewModel.setLayoutMode(next)
@@ -608,6 +673,7 @@ private fun R34BrowserRoot(
                     onRefresh = { viewModel.loadReels(reset = true) },
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                     onDownloadPost = { viewModel.downloadPost(it) },
+                    onCaptureSnapshot = { post, posMs -> viewModel.captureVideoSnapshot(post, posMs) },
                     onSearchTag = { tag ->
                         viewModel.searchSingleTag(tag)
                         navController.popBackStack(Routes.EXPLORE, inclusive = false)
@@ -731,7 +797,7 @@ private fun R34BrowserRoot(
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
-                    cacheSizeBytes = cacheSizeBytes,
+                    storageBreakdown = storageBreakdown,
                     isImportingFavorites = isImportingFavorites,
                     onSaveApiCredentials = { uid, key -> viewModel.saveApiCredentials(uid, key) },
                     onSaveGelbooruCredentials = { uid, key -> viewModel.saveGelbooruCredentials(uid, key) },
@@ -748,6 +814,8 @@ private fun R34BrowserRoot(
                     onSetDataSaver = { viewModel.setDataSaver(it) },
                     onSetAutoPlayVideos = { viewModel.setAutoPlayVideos(it) },
                     onSetMuteVideos = { viewModel.setMuteVideosByDefault(it) },
+                    onSetGridVideoPreview = { viewModel.setGridVideoPreview(it) },
+                    onSetGridVideoPreviewWifiOnly = { viewModel.setGridVideoPreviewWifiOnly(it) },
                     onSetRecordHistory = { viewModel.setRecordHistory(it) },
                     onSetBiometricLock = { viewModel.setBiometricLock(it) },
                     onSetPrivacyScreen = { viewModel.setPrivacyScreen(it) },
@@ -761,7 +829,10 @@ private fun R34BrowserRoot(
                     onSetDefaultMinScore = { viewModel.setDefaultMinScore(it) },
                     onExportBackup = { viewModel.exportBackupToUri(it) },
                     onImportBackup = { viewModel.importBackupFromUri(it) },
-                    onClearCache = { viewModel.clearMediaCache() }
+                    onClearCache = { viewModel.clearMediaCache() },
+                    onDeleteLargestDownloads = { viewModel.deleteLargestDownloads() },
+                    onDeleteOldDownloads = { viewModel.deleteOldDownloads() },
+                    onClearAllOfflineDoujins = { viewModel.clearAllOfflineDoujins() }
                 )
             }
 
@@ -788,6 +859,7 @@ private fun R34BrowserRoot(
                     },
                     onCreateCollection = { viewModel.createCollection(it) },
                     onDownloadPost = { viewModel.downloadPost(it) },
+                    onCaptureSnapshot = { post, posMs -> viewModel.captureVideoSnapshot(post, posMs) },
                     onDeletePrivateFile = { viewModel.deleteDownloadedPost(it) },
                     onPrepareShareMedia = { viewModel.prepareShareableMedia(it) },
                     onLoadPostDetails = { viewModel.loadPostDetails(it) },
@@ -804,6 +876,7 @@ private fun R34BrowserRoot(
                     onShowMessage = { viewModel.showMessage(it) },
                     onBack = { navController.popBackStack() }
                 )
+            }
             }
         }
     }

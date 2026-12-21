@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -99,6 +102,7 @@ import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.data.model.DownloadTaskProgress
 import com.r34browser.app.data.model.ReadingMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -206,6 +210,24 @@ fun DoujinReaderScreen(
                 if (readingMode == ReadingMode.WEBTOON) {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitial)
                     val firstVisible by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+                    var isAutoScrolling by remember(detail.summary.uniqueKey) { mutableStateOf(false) }
+                    var autoScrollSpeedIdx by remember(detail.summary.uniqueKey) { mutableIntStateOf(1) }
+                    val autoScrollSpeeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f) }
+
+                    LaunchedEffect(isAutoScrolling, autoScrollSpeedIdx) {
+                        if (!isAutoScrolling) return@LaunchedEffect
+                        val speed = autoScrollSpeeds[autoScrollSpeedIdx]
+                        while (isAutoScrolling) {
+                            if (!listState.isScrollInProgress) {
+                                if (!listState.canScrollForward) {
+                                    isAutoScrolling = false
+                                    break
+                                }
+                                listState.scrollBy(2.8f * speed)
+                            }
+                            delay(16L)
+                        }
+                    }
 
                     LaunchedEffect(volumeKeyEvents, pages.size) {
                         volumeKeyEvents.collect { dir ->
@@ -243,6 +265,62 @@ fun DoujinReaderScreen(
                                 onResolvePageUrl = onResolvePageUrl,
                                 onTap = { showOverlay = !showOverlay }
                             )
+                        }
+                    }
+
+                    // Hands-free Auto-Scroll pill for Webtoon reading
+                    if (showOverlay || isAutoScrolling) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 60.dp, end = 12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isAutoScrolling) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.clickable { isAutoScrolling = !isAutoScrolling }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAutoScrolling) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = "Auto-scroll",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isAutoScrolling) "Auto-scroll" else "Auto",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier.clickable {
+                                    autoScrollSpeedIdx = (autoScrollSpeedIdx + 1) % autoScrollSpeeds.size
+                                }
+                            ) {
+                                Text(
+                                    text = "${autoScrollSpeeds[autoScrollSpeedIdx]}×",
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 

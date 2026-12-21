@@ -13,14 +13,17 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,12 +31,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.r34browser.app.data.model.Post
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -258,6 +267,9 @@ fun TiledComicImagePage(
     var loadError by remember(post.id) { mutableStateOf<String?>(null) }
     var retryCounter by remember(post.id) { mutableIntStateOf(0) }
     var session by remember(post.id) { mutableStateOf<DecodedComicSession?>(null) }
+    var isAutoScrolling by remember(post.id) { mutableStateOf(false) }
+    var autoScrollSpeedIdx by remember(post.id) { mutableIntStateOf(1) }
+    val autoScrollSpeeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f) }
 
     val scaleAnim = remember(post.id) { Animatable(1f) }
     val offsetXAnim = remember(post.id) { Animatable(0f) }
@@ -265,6 +277,22 @@ fun TiledComicImagePage(
 
     LaunchedEffect(scaleAnim.value) {
         onZoomChanged(scaleAnim.value > 1.05f)
+    }
+
+    // Hands-free smooth vertical auto-scroll for long HD comics
+    LaunchedEffect(isAutoScrolling, autoScrollSpeedIdx, session) {
+        if (!isAutoScrolling || session == null) return@LaunchedEffect
+        val speed = autoScrollSpeeds[autoScrollSpeedIdx]
+        while (isAutoScrolling) {
+            if (!listState.isScrollInProgress && scaleAnim.value <= 1.02f) {
+                if (!listState.canScrollForward) {
+                    isAutoScrolling = false
+                    break
+                }
+                listState.scrollBy(2.8f * speed)
+            }
+            delay(16L)
+        }
     }
 
     LaunchedEffect(post.id, retryCounter) {
@@ -468,22 +496,74 @@ fun TiledComicImagePage(
                         }
                     }
 
-                    // Subtle comic HD badge when overlay is visible
-                    if (showOverlay) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.72f),
+                    // Comic HD badge + Hands-Free Auto-Scroll controls
+                    if (showOverlay || isAutoScrolling) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 92.dp, end = 12.dp)
                         ) {
-                            Text(
-                                text = "Comic HD • ${activeSession.width}×${activeSession.height} • $scrollPercent%",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isAutoScrolling) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.clickable { isAutoScrolling = !isAutoScrolling }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAutoScrolling) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = "Auto-scroll",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = if (isAutoScrolling) "Auto" else "Scroll",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (isAutoScrolling || showOverlay) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    modifier = Modifier.clickable {
+                                        autoScrollSpeedIdx = (autoScrollSpeedIdx + 1) % autoScrollSpeeds.size
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${autoScrollSpeeds[autoScrollSpeedIdx]}×",
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (showOverlay) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Black.copy(alpha = 0.72f)
+                                ) {
+                                    Text(
+                                        text = "HD • $scrollPercent%",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -158,6 +160,7 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 private val PLAYBACK_SPEEDS = listOf(0.5f, 1.0f, 1.5f, 2.0f)
 private val SLIDESHOW_SECONDS = listOf(0, 3, 5, 8)
@@ -192,6 +195,7 @@ fun ViewerScreen(
     onTogglePostInCollection: (Post, Long, Boolean) -> Unit,
     onCreateCollection: (String) -> Unit,
     onDownloadPost: (Post) -> Unit,
+    onCaptureSnapshot: (Post, Long) -> Unit,
     onDeletePrivateFile: (Post) -> Unit,
     onPrepareShareMedia: suspend (Post) -> Result<Pair<Uri, String>>,
     onLoadPostDetails: (Post) -> Unit,
@@ -348,6 +352,8 @@ fun ViewerScreen(
                         muteByDefault = settings.muteVideosByDefault,
                         okHttpClient = okHttpClient,
                         showOverlay = showOverlay,
+                        onCaptureSnapshot = { posMs -> onCaptureSnapshot(post, posMs) },
+                        onShowMessage = onShowMessage,
                         onToggleOverlay = { showOverlay = !showOverlay }
                     )
                 }
@@ -435,6 +441,26 @@ fun ViewerScreen(
                         color = Color.White.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.labelMedium
                     )
+                }
+
+                // Random post jump button
+                if (posts.size > 1) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val candidates = posts.indices.filter { it != pagerState.currentPage }
+                            if (candidates.isNotEmpty()) {
+                                val nextIdx = candidates[Random.nextInt(candidates.size)]
+                                scope.launch { pagerState.scrollToPage(nextIdx) }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = "Random post",
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
                 }
 
                 // Quick Landscape / Portrait rotation toggle
@@ -1281,6 +1307,8 @@ private fun VideoPostPage(
     muteByDefault: Boolean,
     okHttpClient: OkHttpClient,
     showOverlay: Boolean,
+    onCaptureSnapshot: (Long) -> Unit,
+    onShowMessage: (String) -> Unit,
     onToggleOverlay: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1294,6 +1322,8 @@ private fun VideoPostPage(
     var currentPosMs by remember(post.id) { mutableLongStateOf(0L) }
     var durationMs by remember(post.id) { mutableLongStateOf(0L) }
     var speedIndex by remember(post.id) { mutableIntStateOf(1) }
+    var loopStartMs by remember(post.id) { mutableStateOf<Long?>(null) }
+    var loopEndMs by remember(post.id) { mutableStateOf<Long?>(null) }
     var seekFeedback by remember(post.id) { mutableStateOf<String?>(null) }
     var gestureHudText by remember(post.id) { mutableStateOf<String?>(null) }
     var gestureHudIsBrightness by remember(post.id) { mutableStateOf(true) }
@@ -1383,11 +1413,18 @@ private fun VideoPostPage(
         }
     }
 
-    LaunchedEffect(isActive, isPlaying) {
+    LaunchedEffect(isActive, isPlaying, loopStartMs, loopEndMs) {
         while (isActive) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            currentPosMs = pos
             if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
-            delay(250)
+            val start = loopStartMs
+            val end = loopEndMs
+            if (start != null && end != null && end > start + 250L && pos >= end) {
+                exoPlayer.seekTo(start)
+                currentPosMs = start
+            }
+            delay(if (start != null && end != null) 100L else 250L)
         }
     }
 
@@ -1603,6 +1640,74 @@ private fun VideoPostPage(
 
                         Spacer(Modifier.weight(1f))
 
+                        // A-B Segment Loop button
+                        val abLabel = when {
+                            loopStartMs == null -> "A-B"
+                            loopEndMs == null -> "A:${formatMs(loopStartMs!!)}"
+                            else -> "A-B ✓"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (loopStartMs != null) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                            } else {
+                                Color.White.copy(alpha = 0.14f)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    when {
+                                        loopStartMs == null -> {
+                                            val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                            loopStartMs = cur
+                                            loopEndMs = null
+                                            onShowMessage("Loop point A set at ${formatMs(cur)} — tap again to set B")
+                                        }
+                                        loopEndMs == null -> {
+                                            val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                            val start = loopStartMs!!
+                                            if (cur > start + 300L) {
+                                                loopEndMs = cur
+                                                exoPlayer.seekTo(start)
+                                                onShowMessage("A-B Loop active: ${formatMs(start)} → ${formatMs(cur)}")
+                                            } else {
+                                                onShowMessage("Point B must be after point A")
+                                            }
+                                        }
+                                        else -> {
+                                            loopStartMs = null
+                                            loopEndMs = null
+                                            onShowMessage("A-B Loop cleared")
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = abLabel,
+                                color = if (loopStartMs != null) MaterialTheme.colorScheme.primary else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.width(4.dp))
+
+                        // HD Frame Snapshot button
+                        IconButton(
+                            onClick = { onCaptureSnapshot(exoPlayer.currentPosition.coerceAtLeast(0L)) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = "Capture HD frame",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.width(2.dp))
+
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = Color.White.copy(alpha = 0.14f),
@@ -1611,7 +1716,7 @@ private fun VideoPostPage(
                                 .clickable {
                                     speedIndex = (speedIndex + 1) % PLAYBACK_SPEEDS.size
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "${PLAYBACK_SPEEDS[speedIndex]}×",

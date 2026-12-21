@@ -10,6 +10,7 @@ import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.r34browser.app.data.api.DoujinApiClient
+import com.r34browser.app.data.api.KemonoApiClient
 import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.api.RedGifsApiClient
 import com.r34browser.app.data.api.RedditApiClient
@@ -30,6 +31,8 @@ class R34Application : Application(), ImageLoaderFactory {
         private set
     lateinit var redditApiClient: RedditApiClient
         private set
+    lateinit var kemonoApiClient: KemonoApiClient
+        private set
     lateinit var doujinApiClient: DoujinApiClient
         private set
     lateinit var database: AppDatabase
@@ -47,6 +50,7 @@ class R34Application : Application(), ImageLoaderFactory {
         apiClient = Rule34ApiClient(okHttpClient)
         redGifsApiClient = RedGifsApiClient(okHttpClient)
         redditApiClient = RedditApiClient(okHttpClient, redGifsApiClient)
+        kemonoApiClient = KemonoApiClient(okHttpClient)
         doujinApiClient = DoujinApiClient(okHttpClient)
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)

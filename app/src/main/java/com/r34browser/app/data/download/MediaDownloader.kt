@@ -3,6 +3,8 @@ package com.r34browser.app.data.download
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -152,6 +154,128 @@ class MediaDownloader(
                     fileSizeBytes = fileSize
                 )
                 DownloadOutcome(entity = entity, message = message)
+            }
+        }
+    }
+
+    /**
+     * Extracts a full-resolution PNG snapshot from a video at the given playback timestamp (ms)
+     * and saves it to Gallery or the Private Vault so it appears in the Downloads tab.
+     */
+    suspend fun saveVideoFrameSnapshot(
+        post: Post,
+        positionMs: Long,
+        hideFromGallery: Boolean
+    ): Result<DownloadOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawUrl = post.fileUrl
+            val targetUrl = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
+                post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
+            ) {
+                post.sampleUrl
+            } else {
+                rawUrl
+            }
+            val retriever = MediaMetadataRetriever()
+            val bitmap: Bitmap = try {
+                if (post.isLocalFile) {
+                    if (targetUrl.startsWith("content://")) {
+                        retriever.setDataSource(context, Uri.parse(targetUrl))
+                    } else {
+                        retriever.setDataSource(targetUrl.removePrefix("file://"))
+                    }
+                } else {
+                    retriever.setDataSource(
+                        targetUrl,
+                        mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                    )
+                }
+                retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: throw IOException("Unable to extract video frame")
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val timestampSec = (positionMs / 1000L).coerceAtLeast(0L)
+            val snapId = ((post.id * 31L) xor System.currentTimeMillis()) and 0x7FFFFFFFFFFFFFFFL
+            val fileName = "${post.booruSource.shortLabel.lowercase()}_${post.id}_frame_${timestampSec}s.png"
+            var savedUri: String
+            var savedPath = ""
+            var fileSize = 0L
+            val message: String
+
+            try {
+                if (hideFromGallery) {
+                    val dir = getPrivateDownloadsDir()
+                    val nomedia = File(dir, ".nomedia")
+                    if (!nomedia.exists()) nomedia.createNewFile()
+                    val outFile = File(dir, fileName)
+                    outFile.outputStream().use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    fileSize = outFile.length()
+                    savedUri = Uri.fromFile(outFile).toString()
+                    savedPath = outFile.absolutePath
+                    message = "Snapshot saved privately: $fileName"
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    val relativePath = "${Environment.DIRECTORY_PICTURES}/R34Browser"
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(collection, values)
+                        ?: throw IOException("Unable to create snapshot in Gallery")
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        } ?: throw IOException("Output stream unavailable")
+                        values.clear()
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                        fileSize = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.coerceAtLeast(0L) ?: 0L
+                    } catch (e: Exception) {
+                        resolver.delete(uri, null, null)
+                        throw e
+                    }
+                    savedUri = uri.toString()
+                    message = "HD snapshot saved to $relativePath"
+                } else {
+                    @Suppress("DEPRECATION")
+                    val rootDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                    val targetDir = File(rootDir, "R34Browser")
+                    if (!targetDir.exists()) targetDir.mkdirs()
+                    val outFile = File(targetDir, fileName)
+                    outFile.outputStream().use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    fileSize = outFile.length()
+                    savedUri = Uri.fromFile(outFile).toString()
+                    savedPath = outFile.absolutePath
+                    message = "HD snapshot saved: $fileName"
+                }
+
+                val entity = DownloadedMediaEntity(
+                    id = snapId,
+                    booruSource = post.booruSource.name,
+                    fileName = fileName,
+                    localUri = savedUri,
+                    localPath = savedPath,
+                    mediaType = MediaType.IMAGE.name,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                    score = post.score,
+                    tags = (post.tags + "snapshot").distinct().joinToString(" "),
+                    isPrivate = hideFromGallery,
+                    fileSizeBytes = fileSize
+                )
+                DownloadOutcome(entity = entity, message = message)
+            } finally {
+                bitmap.recycle()
             }
         }
     }

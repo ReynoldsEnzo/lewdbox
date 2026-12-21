@@ -1,7 +1,11 @@
 package com.r34browser.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -24,19 +28,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,6 +61,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,22 +71,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.r34browser.app.BuildConfig
 import com.r34browser.app.data.model.AccentTheme
 import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.LayoutMode
+import com.r34browser.app.data.model.StorageBreakdown
+import com.r34browser.app.data.model.SupportConfig
 import com.r34browser.app.data.prefs.AppSettings
 import com.r34browser.app.data.prefs.SettingsRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
-    cacheSizeBytes: Long,
+    storageBreakdown: StorageBreakdown,
     isImportingFavorites: Boolean,
     onSaveApiCredentials: (String, String) -> Unit,
     onSaveGelbooruCredentials: (String, String) -> Unit,
@@ -91,6 +108,8 @@ fun SettingsScreen(
     onSetDataSaver: (Boolean) -> Unit,
     onSetAutoPlayVideos: (Boolean) -> Unit,
     onSetMuteVideos: (Boolean) -> Unit,
+    onSetGridVideoPreview: (Boolean) -> Unit,
+    onSetGridVideoPreviewWifiOnly: (Boolean) -> Unit,
     onSetRecordHistory: (Boolean) -> Unit,
     onSetBiometricLock: (Boolean) -> Unit,
     onSetPrivacyScreen: (Boolean) -> Unit,
@@ -104,7 +123,10 @@ fun SettingsScreen(
     onSetDefaultMinScore: (Int) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onDeleteLargestDownloads: () -> Unit,
+    onDeleteOldDownloads: () -> Unit,
+    onClearAllOfflineDoujins: () -> Unit
 ) {
     val context = LocalContext.current
     var userIdInput by remember(settings.userId) { mutableStateOf(settings.userId) }
@@ -403,6 +425,20 @@ fun SettingsScreen(
                     onCheckedChange = onSetMuteVideos
                 )
                 ToggleRow(
+                    title = "Grid Auto Video Preview",
+                    subtitle = "Silently preview visible videos directly in the Explore grid",
+                    checked = settings.gridVideoPreview,
+                    onCheckedChange = onSetGridVideoPreview
+                )
+                if (settings.gridVideoPreview) {
+                    ToggleRow(
+                        title = "Video Preview on Wi-Fi Only",
+                        subtitle = "Save mobile data by only auto-previewing on Wi-Fi",
+                        checked = settings.gridVideoPreviewWifiOnly,
+                        onCheckedChange = onSetGridVideoPreviewWifiOnly
+                    )
+                }
+                ToggleRow(
                     title = "Volume Button Navigation (+ / −)",
                     subtitle = "Switch posts, Reels, or manga pages with hardware volume keys",
                     checked = settings.volumeButtonNav,
@@ -610,6 +646,135 @@ fun SettingsScreen(
             }
         }
 
+        // Community, Feedback & Crypto Support card
+        item {
+            var copiedWalletAddress by remember { mutableStateOf<String?>(null) }
+
+            SettingsCard(title = "Community & Support", icon = Icons.Default.Favorite) {
+                Text(
+                    "Found a bug or have an idea for a new source or feature? Open an issue directly on GitHub.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SupportConfig.BUG_REPORT_URL)))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Report Bug", fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SupportConfig.FEATURE_REQUEST_URL)))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Feature Idea", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SupportConfig.GITHUB_REPO_URL)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("GitHub Repository", fontSize = 12.sp)
+                }
+
+                if (SupportConfig.DONATION_WALLETS.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Support Development (Crypto Donations)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "R34 Browser is 100% free and ad-free. Tap any wallet below to copy the address.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SupportConfig.DONATION_WALLETS.forEach { wallet ->
+                        val isCopied = copiedWalletAddress == wallet.address
+                        val copyAction = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText("${wallet.symbol} (${wallet.network})", wallet.address)
+                            )
+                            copiedWalletAddress = wallet.address
+                            Toast.makeText(
+                                context,
+                                "${wallet.symbol} address copied",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            scope.launch {
+                                delay(2500)
+                                if (copiedWalletAddress == wallet.address) {
+                                    copiedWalletAddress = null
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { copyAction() }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${wallet.symbol} · ${wallet.network}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = wallet.address,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = if (isCopied) "Copied" else "Copy address",
+                                tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Section 6: Backup Export / Import
         item {
             SettingsCard(title = "Backup (Favorites & Collections)", icon = Icons.Default.Save) {
@@ -644,24 +809,155 @@ fun SettingsScreen(
             }
         }
 
-        // Section 7: Cache & Storage
+        // Section 7: Advanced Storage Manager & Cache
         item {
-            SettingsCard(title = "Storage & Cache", icon = Icons.Default.DeleteSweep) {
+            var confirmCleanupAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+            confirmCleanupAction?.let { (label, action) ->
+                AlertDialog(
+                    onDismissRequest = { confirmCleanupAction = null },
+                    title = { Text("Confirm Cleanup") },
+                    text = { Text("Are you sure you want to $label? This cannot be undone.") },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                action()
+                                confirmCleanupAction = null
+                            }
+                        ) { Text("Delete") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmCleanupAction = null }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            SettingsCard(title = "Storage Manager & Cache", icon = Icons.Default.DeleteSweep) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text("Thumbnails & media cache", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = formatFileSize(cacheSizeBytes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                    Text("Total App Storage", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = formatFileSize(storageBreakdown.totalBytes),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                // Segmented storage breakdown bar
+                val total = storageBreakdown.totalBytes.coerceAtLeast(1L).toFloat()
+                val cacheFrac = (storageBreakdown.cacheBytes / total).coerceAtLeast(0.02f)
+                val pubFrac = (storageBreakdown.publicDownloadsBytes / total).coerceAtLeast(if (storageBreakdown.publicDownloadsBytes > 0) 0.02f else 0f)
+                val privFrac = (storageBreakdown.privateDownloadsBytes / total).coerceAtLeast(if (storageBreakdown.privateDownloadsBytes > 0) 0.02f else 0f)
+                val doujinFrac = (storageBreakdown.doujinsBytes / total).coerceAtLeast(if (storageBreakdown.doujinsBytes > 0) 0.02f else 0f)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (storageBreakdown.cacheBytes > 0L) {
+                        Spacer(
+                            Modifier
+                                .weight(cacheFrac)
+                                .height(8.dp)
+                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
                         )
                     }
-                    OutlinedButton(onClick = onClearCache) {
-                        Text("Clear Cache")
+                    if (storageBreakdown.publicDownloadsBytes > 0L) {
+                        Spacer(
+                            Modifier
+                                .weight(pubFrac)
+                                .height(8.dp)
+                                .background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(4.dp))
+                        )
+                    }
+                    if (storageBreakdown.privateDownloadsBytes > 0L) {
+                        Spacer(
+                            Modifier
+                                .weight(privFrac)
+                                .height(8.dp)
+                                .background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(4.dp))
+                        )
+                    }
+                    if (storageBreakdown.doujinsBytes > 0L) {
+                        Spacer(
+                            Modifier
+                                .weight(doujinFrac)
+                                .height(8.dp)
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+
+                StorageStatRow("Media & Thumbnail Cache", formatFileSize(storageBreakdown.cacheBytes), MaterialTheme.colorScheme.primary)
+                StorageStatRow(
+                    "Public Gallery (${storageBreakdown.publicDownloadsCount} files)",
+                    formatFileSize(storageBreakdown.publicDownloadsBytes),
+                    MaterialTheme.colorScheme.secondary
+                )
+                StorageStatRow(
+                    "Private Vault .nomedia (${storageBreakdown.privateDownloadsCount} files)",
+                    formatFileSize(storageBreakdown.privateDownloadsBytes),
+                    MaterialTheme.colorScheme.tertiary
+                )
+                StorageStatRow(
+                    "Offline Manga (${storageBreakdown.doujinsCount} chapters)",
+                    formatFileSize(storageBreakdown.doujinsBytes),
+                    MaterialTheme.colorScheme.error
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onClearCache,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text("Clear Cache", fontSize = 11.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            confirmCleanupAction = "delete the 10 largest downloaded files" to onDeleteLargestDownloads
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text("Del. 10 Largest", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            confirmCleanupAction = "delete downloads older than 30 days" to onDeleteOldDownloads
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text("Clean > 30d", fontSize = 11.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            confirmCleanupAction = "delete all offline manga chapters" to onClearAllOfflineDoujins
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text("Clear Manga", fontSize = 11.sp, maxLines = 1)
                     }
                 }
             }
@@ -716,6 +1012,29 @@ private fun ToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun StorageStatRow(
+    label: String,
+    value: String,
+    dotColor: androidx.compose.ui.graphics.Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(dotColor, RoundedCornerShape(4.dp))
+            )
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 

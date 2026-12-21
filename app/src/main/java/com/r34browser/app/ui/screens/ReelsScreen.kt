@@ -31,7 +31,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
@@ -105,6 +107,7 @@ fun ReelsScreen(
     onRefresh: () -> Unit,
     onToggleFavorite: (Post) -> Unit,
     onDownloadPost: (Post) -> Unit,
+    onCaptureSnapshot: (Post, Long) -> Unit,
     onSearchTag: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -196,6 +199,7 @@ fun ReelsScreen(
                         okHttpClient = okHttpClient,
                         onToggleFavorite = { onToggleFavorite(post) },
                         onDownload = { onDownloadPost(post) },
+                        onCaptureSnapshot = { posMs -> onCaptureSnapshot(post, posMs) },
                         onSearchTag = onSearchTag
                     )
                 }
@@ -255,6 +259,7 @@ private fun ReelVideoItem(
     okHttpClient: OkHttpClient,
     onToggleFavorite: () -> Unit,
     onDownload: () -> Unit,
+    onCaptureSnapshot: (Long) -> Unit,
     onSearchTag: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -268,6 +273,8 @@ private fun ReelVideoItem(
     var currentPosMs by remember(post.id) { mutableLongStateOf(0L) }
     var durationMs by remember(post.id) { mutableLongStateOf(0L) }
     var speedIdx by remember(post.id) { mutableIntStateOf(1) }
+    var loopStartMs by remember(post.id) { mutableStateOf<Long?>(null) }
+    var loopEndMs by remember(post.id) { mutableStateOf<Long?>(null) }
 
     val exoPlayer = remember(post.id) {
         ExoPlayer.Builder(context)
@@ -329,11 +336,18 @@ private fun ReelVideoItem(
             showHeartAnim = false
         }
     }
-    LaunchedEffect(isActive, isPlaying) {
+    LaunchedEffect(isActive, isPlaying, loopStartMs, loopEndMs) {
         while (isActive) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            currentPosMs = pos
             if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
-            delay(250)
+            val start = loopStartMs
+            val end = loopEndMs
+            if (start != null && end != null && end > start + 250L && pos >= end) {
+                exoPlayer.seekTo(start)
+                currentPosMs = start
+            }
+            delay(if (start != null && end != null) 100L else 250L)
         }
     }
 
@@ -424,6 +438,52 @@ private fun ReelVideoItem(
                 tint = Color.White,
                 onClick = onToggleMute
             )
+            ReelRailButton(
+                icon = Icons.Default.CameraAlt,
+                label = "Snap",
+                tint = MaterialTheme.colorScheme.secondary,
+                onClick = { onCaptureSnapshot(exoPlayer.currentPosition.coerceAtLeast(0L)) }
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (loopStartMs != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        when {
+                            loopStartMs == null -> {
+                                loopStartMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                loopEndMs = null
+                            }
+                            loopEndMs == null -> {
+                                val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                val start = loopStartMs!!
+                                if (cur > start + 300L) {
+                                    loopEndMs = cur
+                                    exoPlayer.seekTo(start)
+                                }
+                            }
+                            else -> {
+                                loopStartMs = null
+                                loopEndMs = null
+                            }
+                        }
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = when {
+                            loopStartMs == null -> "A-B"
+                            loopEndMs == null -> "A…"
+                            else -> "A-B✓"
+                        },
+                        color = if (loopStartMs != null) MaterialTheme.colorScheme.primary else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.55f),

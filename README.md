@@ -3,20 +3,29 @@
 A **100% free, open-source, ad-free, subscription-free** multi-source Android media & doujinshi browser built with **Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, Coil, and Room**, optimized for AMOLED displays and one-handed mobile use.
 
 [![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest)
+![Vibe Coded](https://img.shields.io/badge/Built%20with-Vibe%20Coding-a855f7?style=for-the-badge)
+
+> **Note:** This app is vibe-coded with AI assistance. Everything is tested on real Android hardware before release, and bug reports, feature requests, or pull requests are always welcome!
 
 ---
 
-## Features (v2.2.1)
+## Features (v2.3.0)
 
-- **Unified Multi-Source Explorer (9 Sources)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, and automatic RedGIFs resolution), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **e621**, **Gelbooru**, **Realbooru**, and **Rule34 Paheal**.
-- **Local-First Discovery**: **For You** feed generated 100% locally from your favorite tags (no account, no tracking) + **Following** list for artists, tags, creators, and subreddits.
-- **Multi-Source Manga / Doujinshi Reader**: Browse **HentaiFox**, **nhentai** (supports direct `#177013` code lookup + built-in WebView session bridge if Cloudflare prompts), and **E-Hentai** with language filters (`All`, `English`, `French`, `Japanese`), 3 reading modes (**Vertical Webtoon**, **Manga R → L**, **Pages L → R**), automatic last-page resume, and full offline chapter downloads.
-- **Full-Screen Video Reels & Custom Playlists**: TikTok-style vertical swipe video player on any source, **or** launch Reels directly from your Favorites or any Collection!
+- **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, and automatic RedGIFs resolution), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **e621**, **Gelbooru**, **Realbooru**, **Rule34 Paheal**, **Kemono** (Patreon/Fanbox/Gumroad creator archives), and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
+- **Discovery, Presets & Batch Actions**:
+  - **For You** feed generated 100% locally from your favorite tags + **Following** list for artists, tags, creators, and subreddits.
+  - **Surprise / Random** button in Explore & Viewer, **Quick Format Filters** (*Vertical*, *Landscape*, *Long Comic*, *With Sound*, *HD+*), **Pinned Search Presets**, and **Long-Press Multi-Select** (batch download, batch favorite, or batch add to a Collection).
+  - **Optional Grid Auto Video Preview** (Wi-Fi-aware silent inline video preview in the Explore grid).
+- **Multi-Source Manga / Doujinshi Reader (4 Sources)**: Browse **HentaiFox**, **IMHentai**, **nhentai** (supports direct `#177013` code lookup + built-in WebView session bridge if Cloudflare prompts), and **E-Hentai** with language filters (`All`, `English`, `French`, `Japanese`), 3 reading modes (**Vertical Webtoon** with **Hands-Free Auto-Scroll** `0.5×–3×`, **Manga R → L**, **Pages L → R**), automatic last-page resume, and full offline chapter downloads.
+- **Full-Screen Video Reels & Pro Video Controls**:
+  - TikTok-style vertical swipe video player on any source, **or** launch Reels directly from your Favorites or any Collection!
+  - **A–B Segment Loop** (repeat any custom clip range), **1-Tap HD Frame Snapshot** (saves exact paused/playing video frame as PNG to Downloads), vertical brightness/volume gestures, double-tap `-5s`/`+5s`, playback speed (`0.5×–2×`), and quick **Portrait/Landscape rotation**.
 - **AMOLED Full-Screen Viewer**:
   - Instant horizontal swiping with automatic **next-2 image preloading**.
-  - **Tiled HD Comic Reader (`BitmapRegionDecoder`)**: Automatically slices ultra-tall vertical comics into razor-sharp full-width tiles with smooth vertical scrolling and zoom.
-  - Pinch zoom up to `8×`, animated centered double-tap zoom in/out, swipe-down to dismiss, **Slideshow mode** (`3s` / `5s` / `8s`), vertical brightness/volume gestures on videos, double-tap `-5s`/`+5s`, playback speed (`0.5×–2×`), quick **Portrait/Landscape rotation**, color-coded tag categories, related variations (`parent_id`), and comments.
-- **Dedicated Offline Downloads Tab**: Indexes **100%** of your downloaded media (both public Gallery and private `.nomedia` files + offline Doujinshis) with offline tag search, filters, live download queue progress, and direct deletion.
+  - **Tiled HD Comic Reader (`BitmapRegionDecoder`)** with **Hands-Free Auto-Scroll (`0.5×–3×`)**: Automatically slices ultra-tall vertical comics into razor-sharp full-width tiles with smooth vertical scrolling and zoom.
+  - Pinch zoom up to `8×`, animated centered double-tap zoom in/out, swipe-down to dismiss, **Slideshow mode** (`3s` / `5s` / `8s`), color-coded tag categories, related variations (`parent_id`), and comments.
+- **Dedicated Offline Downloads Tab & Advanced Storage Manager**: Indexes **100%** of your downloaded media (public Gallery + private `.nomedia` files + video snapshots + offline Doujinshis) with offline tag search, visual storage breakdown bar, and 1-tap cleanup tools (*Clear Cache*, *Delete 10 Largest*, *Clean > 30 Days*, *Clear Offline Manga*).
+- **Adaptive Landscape / Tablet / Samsung DeX UI**: Automatically switches to a side **NavigationRail** and expands grid columns (up to 6 columns) on wide screens, tablets, foldables, and Samsung DeX.
 - **Privacy, Customization & Controls**:
   - **Volume button navigation (`+` / `−`)** across Viewer, Reels, and Manga Reader.
   - **Optional Web Mode toggle** (hidden by default; enable in Settings if desired).
@@ -55,6 +64,13 @@ signing.storePassword=YOUR_PASSWORD
 signing.keyAlias=YOUR_ALIAS
 signing.keyPassword=YOUR_PASSWORD
 ```
+
+---
+
+## Feedback & Support
+
+- **Found a bug?** [Open a Bug Report](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=bug_report.md)
+- **Have an idea or source request?** [Submit a Feature Request](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/issues/new?template=feature_request.md)
 
 ---
 
