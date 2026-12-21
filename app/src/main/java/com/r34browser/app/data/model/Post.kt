@@ -3,6 +3,43 @@ package com.r34browser.app.data.model
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: String) {
+    RULE34("Rule34.xxx", "R34", "https://rule34.xxx"),
+    DANBOORU("Danbooru", "Danbooru", "https://danbooru.donmai.us"),
+    E621("e621", "e621", "https://e621.net"),
+    GELBOORU("Gelbooru", "Gelbooru", "https://gelbooru.com"),
+    REALBOORU("Realbooru", "Real", "https://realbooru.com");
+
+    companion object {
+        fun fromName(name: String?): BooruSource =
+            entries.find { it.name.equals(name, ignoreCase = true) } ?: RULE34
+    }
+}
+
+enum class DoujinSource(val label: String, val baseUrl: String) {
+    NHENTAI("nhentai", "https://nhentai.net"),
+    HENTAIFOX("HentaiFox", "https://hentaifox.com"),
+    EHENTAI("E-Hentai", "https://e-hentai.org");
+
+    companion object {
+        fun fromName(name: String?): DoujinSource =
+            entries.find { it.name.equals(name, ignoreCase = true) } ?: HENTAIFOX
+    }
+}
+
+enum class DoujinLanguage(val label: String, val nhentaiTag: String?, val hentaifoxSlug: String?, val ehentaiTag: String?) {
+    ALL("Toutes", null, null, null),
+    FRENCH("Français", "language:french", "french", "language:french"),
+    ENGLISH("English", "language:english", "english", "language:english"),
+    JAPANESE("日本語", "language:japanese", "japanese", "language:japanese")
+}
+
+enum class ReadingMode(val label: String) {
+    WEBTOON("Scroll vertical"),
+    MANGA_RTL("Manga (D → G)"),
+    CLASSIC_LTR("Pages (G → D)")
+}
+
 enum class MediaType {
     IMAGE,
     GIF,
@@ -93,7 +130,9 @@ data class Post(
     val parentId: Long = 0L,
     val commentCount: Int = 0,
     val change: Long = 0L,
-    val isLocalFile: Boolean = false
+    val isLocalFile: Boolean = false,
+    val booruSource: BooruSource = BooruSource.RULE34,
+    val preloadedTagCategories: Map<String, TagCategory> = emptyMap()
 ) {
     val mediaType: MediaType
         get() {
@@ -135,13 +174,19 @@ data class Post(
         }
 
     val webUrl: String
-        get() = "https://rule34.xxx/index.php?page=post&s=view&id=$id"
+        get() = when (booruSource) {
+            BooruSource.RULE34 -> "https://rule34.xxx/index.php?page=post&s=view&id=$id"
+            BooruSource.DANBOORU -> "https://danbooru.donmai.us/posts/$id"
+            BooruSource.E621 -> "https://e621.net/posts/$id"
+            BooruSource.GELBOORU -> "https://gelbooru.com/index.php?page=post&s=view&id=$id"
+            BooruSource.REALBOORU -> "https://realbooru.com/index.php?page=post&s=view&id=$id"
+        }
 
     val rawTags: String
         get() = tags.joinToString(" ")
 }
 
-fun ApiPostDto.toDomain(): Post {
+fun ApiPostDto.toDomain(booruSource: BooruSource = BooruSource.RULE34): Post {
     val cleanFile = fileUrl.trim()
     val cleanSample = sampleUrl.trim().ifBlank { cleanFile }
     val cleanPreview = previewUrl.trim().ifBlank { cleanSample }
@@ -159,7 +204,8 @@ fun ApiPostDto.toDomain(): Post {
         source = source,
         parentId = parentId,
         commentCount = commentCount,
-        change = change
+        change = change,
+        booruSource = booruSource
     )
 }
 
@@ -176,4 +222,41 @@ data class PostComment(
     val creator: String,
     val createdAt: String,
     val body: String
+)
+
+data class DoujinSummary(
+    val id: String,
+    val source: DoujinSource,
+    val title: String,
+    val coverUrl: String,
+    val pageCount: Int = 0,
+    val language: String = "",
+    val tags: List<String> = emptyList(),
+    val token: String = "", // Used by E-Hentai
+    val isOffline: Boolean = false,
+    val localFolderPath: String = ""
+) {
+    val uniqueKey: String get() = "${source.name}_$id"
+    val webUrl: String
+        get() = when (source) {
+            DoujinSource.NHENTAI -> "https://nhentai.net/g/$id/"
+            DoujinSource.HENTAIFOX -> "https://hentaifox.com/gallery/$id/"
+            DoujinSource.EHENTAI -> "https://e-hentai.org/g/$id/$token/"
+        }
+}
+
+data class DoujinDetail(
+    val summary: DoujinSummary,
+    val pages: List<String>, // Direct image URLs, E-Hentai page URLs (prefixed with "ehpage:"), or local file:// URIs
+    val artists: List<String> = emptyList(),
+    val parodies: List<String> = emptyList(),
+    val characters: List<String> = emptyList(),
+    val tags: List<String> = emptyList()
+)
+
+data class DownloadTaskProgress(
+    val key: String,
+    val title: String,
+    val current: Int,
+    val total: Int
 )

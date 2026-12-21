@@ -22,18 +22,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,14 +58,26 @@ private const val HOME_URL = "https://rule34.xxx/index.php?page=post&s=list"
 @Composable
 fun WebModeScreen(
     apiHelperMode: Boolean,
+    initialUrl: String? = null,
+    cloudflareVerifyMode: Boolean = false,
     onCredentialsDetected: (userId: String, apiKey: String) -> Unit,
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val startUrl = if (apiHelperMode) API_OPTIONS_URL else HOME_URL
+    val startUrl = when {
+        !initialUrl.isNullOrBlank() -> initialUrl
+        apiHelperMode -> API_OPTIONS_URL
+        else -> HOME_URL
+    }
     var currentUrl by remember { mutableStateOf(startUrl) }
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { CookieManager.getInstance().flush() }
+        }
+    }
 
     fun scanPageForApiCredentials() {
         val wv = webViewRef ?: return
@@ -93,7 +107,6 @@ fun WebModeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top browser bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -101,12 +114,19 @@ fun WebModeScreen(
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = {
+                runCatching { CookieManager.getInstance().flush() }
+                onBack()
+            }) {
                 Icon(Icons.Default.Close, contentDescription = "Fermer")
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (apiHelperMode) "Récupération clé API (gratuit)" else "Rule34 Mode Web",
+                    text = when {
+                        apiHelperMode -> "Récupération clé API (gratuit)"
+                        cloudflareVerifyMode -> "Vérification session"
+                        else -> "Navigateur intégré"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -143,7 +163,6 @@ fun WebModeScreen(
             )
         }
 
-        // Helper banner in API setup mode
         if (apiHelperMode) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -169,6 +188,37 @@ fun WebModeScreen(
                         Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Détecter", fontSize = 12.sp)
+                    }
+                }
+            }
+        } else if (cloudflareVerifyMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Une fois la page chargée, touche « Terminé » pour revenir au lecteur natif.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            runCatching { CookieManager.getInstance().flush() }
+                            onBack()
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Terminé", fontSize = 12.sp)
                     }
                 }
             }
@@ -201,28 +251,36 @@ fun WebModeScreen(
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty().lowercase()
-                                // Block external ad redirects; keep rule34.xxx and Cloudflare verification domains
                                 val allowed = host.endsWith("rule34.xxx") ||
+                                    host.endsWith("nhentai.net") ||
+                                    host.endsWith("hentaifox.com") ||
+                                    host.endsWith("e-hentai.org") ||
+                                    host.endsWith("gelbooru.com") ||
+                                    host.endsWith("danbooru.donmai.us") ||
+                                    host.endsWith("e621.net") ||
+                                    host.endsWith("realbooru.com") ||
                                     host.contains("cloudflare") ||
                                     host.contains("hcaptcha") ||
-                                    host.contains("turnstile")
+                                    host.contains("turnstile") ||
+                                    host.contains("challenges.")
                                 return !allowed
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 currentUrl = url.orEmpty()
-                                // Hide obvious ad containers cleanly
-                                view?.evaluateJavascript(
-                                    """
-                                    (function(){
-                                        var style = document.createElement('style');
-                                        style.innerHTML = 'iframe, .exo-native-widget, [id*="ad"], [class*="ad-"], #notice { display: none !important; }';
-                                        document.head.appendChild(style);
-                                    })();
-                                    """.trimIndent(),
-                                    null
-                                )
-                                // Auto-detect on options page in helper mode
+                                runCatching { CookieManager.getInstance().flush() }
+                                if (!cloudflareVerifyMode) {
+                                    view?.evaluateJavascript(
+                                        """
+                                        (function(){
+                                            var style = document.createElement('style');
+                                            style.innerHTML = 'iframe, .exo-native-widget, [id*="ad"], [class*="ad-"], #notice { display: none !important; }';
+                                            document.head.appendChild(style);
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
+                                }
                                 if (apiHelperMode && url.orEmpty().contains("s=options")) {
                                     scanPageForApiCredentials()
                                 }

@@ -10,7 +10,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.r34browser.app.BuildConfig
 import com.r34browser.app.data.model.AccentTheme
+import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.LayoutMode
+import com.r34browser.app.data.model.ReadingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,6 +26,12 @@ private val DEFAULT_API_KEY: String = BuildConfig.DEFAULT_R34_API_KEY
 data class AppSettings(
     val userId: String = DEFAULT_USER_ID,
     val apiKey: String = DEFAULT_API_KEY,
+    val gelbooruUserId: String = "",
+    val gelbooruApiKey: String = "",
+    val activeBooru: BooruSource = BooruSource.RULE34,
+    val activeDoujinSource: DoujinSource = DoujinSource.HENTAIFOX,
+    val doujinLanguage: DoujinLanguage = DoujinLanguage.FRENCH,
+    val readingMode: ReadingMode = ReadingMode.WEBTOON,
     val blacklist: List<String> = listOf("ai_generated", "scat", "gore"),
     val gridColumns: Int = 2,
     val layoutMode: LayoutMode = LayoutMode.GRID,
@@ -45,6 +55,12 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val USER_ID = stringPreferencesKey("user_id")
         val API_KEY = stringPreferencesKey("api_key")
+        val GELBOORU_USER_ID = stringPreferencesKey("gelbooru_user_id")
+        val GELBOORU_API_KEY = stringPreferencesKey("gelbooru_api_key")
+        val ACTIVE_BOORU = stringPreferencesKey("active_booru")
+        val ACTIVE_DOUJIN_SOURCE = stringPreferencesKey("active_doujin_source")
+        val DOUJIN_LANGUAGE = stringPreferencesKey("doujin_language")
+        val READING_MODE = stringPreferencesKey("reading_mode")
         val BLACKLIST = stringPreferencesKey("blacklist")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val LAYOUT_MODE = stringPreferencesKey("layout_mode")
@@ -68,14 +84,28 @@ class SettingsRepository(private val context: Context) {
         } else {
             rawBlacklist.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotBlank() }
         }
-        val layoutStr = prefs[Keys.LAYOUT_MODE] ?: LayoutMode.GRID.name
-        val layoutMode = runCatching { LayoutMode.valueOf(layoutStr) }.getOrDefault(LayoutMode.GRID)
-        val accentStr = prefs[Keys.ACCENT_THEME] ?: AccentTheme.MINT.name
-        val accentTheme = runCatching { AccentTheme.valueOf(accentStr) }.getOrDefault(AccentTheme.MINT)
+        val layoutMode = runCatching { LayoutMode.valueOf(prefs[Keys.LAYOUT_MODE] ?: LayoutMode.GRID.name) }
+            .getOrDefault(LayoutMode.GRID)
+        val accentTheme = runCatching { AccentTheme.valueOf(prefs[Keys.ACCENT_THEME] ?: AccentTheme.MINT.name) }
+            .getOrDefault(AccentTheme.MINT)
+        val activeBooru = BooruSource.fromName(prefs[Keys.ACTIVE_BOORU])
+        val activeDoujinSource = DoujinSource.fromName(prefs[Keys.ACTIVE_DOUJIN_SOURCE])
+        val doujinLanguage = runCatching {
+            DoujinLanguage.valueOf(prefs[Keys.DOUJIN_LANGUAGE] ?: DoujinLanguage.FRENCH.name)
+        }.getOrDefault(DoujinLanguage.FRENCH)
+        val readingMode = runCatching {
+            ReadingMode.valueOf(prefs[Keys.READING_MODE] ?: ReadingMode.WEBTOON.name)
+        }.getOrDefault(ReadingMode.WEBTOON)
 
         AppSettings(
             userId = prefs[Keys.USER_ID] ?: DEFAULT_USER_ID,
             apiKey = prefs[Keys.API_KEY] ?: DEFAULT_API_KEY,
+            gelbooruUserId = prefs[Keys.GELBOORU_USER_ID].orEmpty(),
+            gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY].orEmpty(),
+            activeBooru = activeBooru,
+            activeDoujinSource = activeDoujinSource,
+            doujinLanguage = doujinLanguage,
+            readingMode = readingMode,
             blacklist = blacklist,
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             layoutMode = layoutMode,
@@ -98,6 +128,29 @@ class SettingsRepository(private val context: Context) {
             it[Keys.USER_ID] = userId.trim()
             it[Keys.API_KEY] = apiKey.trim()
         }
+    }
+
+    suspend fun setGelbooruCredentials(userId: String, apiKey: String) {
+        context.dataStore.edit {
+            it[Keys.GELBOORU_USER_ID] = userId.trim()
+            it[Keys.GELBOORU_API_KEY] = apiKey.trim()
+        }
+    }
+
+    suspend fun setActiveBooru(source: BooruSource) {
+        context.dataStore.edit { it[Keys.ACTIVE_BOORU] = source.name }
+    }
+
+    suspend fun setActiveDoujinSource(source: DoujinSource) {
+        context.dataStore.edit { it[Keys.ACTIVE_DOUJIN_SOURCE] = source.name }
+    }
+
+    suspend fun setDoujinLanguage(language: DoujinLanguage) {
+        context.dataStore.edit { it[Keys.DOUJIN_LANGUAGE] = language.name }
+    }
+
+    suspend fun setReadingMode(mode: ReadingMode) {
+        context.dataStore.edit { it[Keys.READING_MODE] = mode.name }
     }
 
     suspend fun setBlacklist(tags: List<String>) {
@@ -186,10 +239,6 @@ class SettingsRepository(private val context: Context) {
     }
 
     companion object {
-        /**
-         * Parses a pasted Rule34 API credential string such as:
-         * "&api_key=abcdef123456&user_id=987654" or full URL or two lines.
-         */
         fun parseCredentialsString(raw: String): Pair<String, String>? {
             val apiKeyMatch = Regex("api_key=([A-Za-z0-9_\\-]+)").find(raw)
             val userIdMatch = Regex("user_id=([0-9]+)").find(raw)

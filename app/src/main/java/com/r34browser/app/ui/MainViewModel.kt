@@ -8,19 +8,32 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import com.r34browser.app.R34Application
+import com.r34browser.app.data.api.CloudflareChallengeException
 import com.r34browser.app.data.api.MissingAuthException
 import com.r34browser.app.data.local.CollectionEntity
 import com.r34browser.app.data.local.CollectionPostCrossRef
+import com.r34browser.app.data.local.DoujinProgressEntity
+import com.r34browser.app.data.local.DownloadedDoujinEntity
+import com.r34browser.app.data.local.DownloadedMediaEntity
 import com.r34browser.app.data.local.SavedSearchEntity
 import com.r34browser.app.data.local.SearchHistoryEntity
 import com.r34browser.app.data.local.toFavoriteEntity
 import com.r34browser.app.data.local.toPost
+import com.r34browser.app.data.local.toSummary
 import com.r34browser.app.data.local.toViewHistoryEntity
 import com.r34browser.app.data.model.AccentTheme
+import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.DoujinDetail
+import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSource
+import com.r34browser.app.data.model.DoujinSummary
+import com.r34browser.app.data.model.DownloadTaskProgress
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.model.MediaFilter
+import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
+import com.r34browser.app.data.model.ReadingMode
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.model.TagSuggestion
@@ -60,6 +73,36 @@ data class ExploreUiState(
         get() = queryTags.joinToString(" ")
 }
 
+data class ReelsUiState(
+    val videos: List<Post> = emptyList(),
+    val currentPage: Int = 0,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val endReached: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class DoujinBrowseState(
+    val query: String = "",
+    val items: List<DoujinSummary> = emptyList(),
+    val currentPage: Int = 0,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val endReached: Boolean = false,
+    val errorMessage: String? = null,
+    val cloudflareUrl: String? = null
+)
+
+data class DoujinReaderUiState(
+    val summary: DoujinSummary? = null,
+    val detail: DoujinDetail? = null,
+    val initialPage: Int = 0,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val cloudflareUrl: String? = null
+)
+
 data class ViewerContext(
     val posts: List<Post> = emptyList(),
     val initialIndex: Int = 0,
@@ -70,6 +113,7 @@ data class ViewerContext(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as R34Application
     private val api = app.apiClient
+    private val doujinApi = app.doujinApiClient
     private val dao = app.database.appDao()
     private val settingsRepo = app.settingsRepository
     private val downloader = app.mediaDownloader
@@ -82,6 +126,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _exploreState = MutableStateFlow(ExploreUiState())
     val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
+
+    private val _reelsState = MutableStateFlow(ReelsUiState())
+    val reelsState: StateFlow<ReelsUiState> = _reelsState.asStateFlow()
+
+    private val _doujinState = MutableStateFlow(DoujinBrowseState())
+    val doujinState: StateFlow<DoujinBrowseState> = _doujinState.asStateFlow()
+
+    private val _doujinReaderState = MutableStateFlow(DoujinReaderUiState())
+    val doujinReaderState: StateFlow<DoujinReaderUiState> = _doujinReaderState.asStateFlow()
+
+    private val _cloudflareWebUrl = MutableStateFlow("https://nhentai.net/")
+    val cloudflareWebUrl: StateFlow<String> = _cloudflareWebUrl.asStateFlow()
 
     private val _autocomplete = MutableStateFlow<List<TagSuggestion>>(emptyList())
     val autocomplete: StateFlow<List<TagSuggestion>> = _autocomplete.asStateFlow()
@@ -104,11 +160,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _downloadingPostIds = MutableStateFlow<Set<Long>>(emptySet())
     val downloadingPostIds: StateFlow<Set<Long>> = _downloadingPostIds.asStateFlow()
 
-    private val _downloadedPostIds = MutableStateFlow<Set<Long>>(emptySet())
-    val downloadedPostIds: StateFlow<Set<Long>> = _downloadedPostIds.asStateFlow()
-
-    private val _privateDownloads = MutableStateFlow<List<Post>>(emptyList())
-    val privateDownloads: StateFlow<List<Post>> = _privateDownloads.asStateFlow()
+    private val _activeDownloadTasks = MutableStateFlow<Map<String, DownloadTaskProgress>>(emptyMap())
+    val activeDownloadTasks: StateFlow<List<DownloadTaskProgress>> = _activeDownloadTasks
+        .map { it.values.toList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isImportingFavorites = MutableStateFlow(false)
     val isImportingFavorites: StateFlow<Boolean> = _isImportingFavorites.asStateFlow()
@@ -119,6 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
+    // Room Flows
     val favorites: StateFlow<List<Post>> = dao.observeFavorites()
         .map { list -> list.map { it.toPost() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -140,21 +196,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.map { it.toPost() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val downloadedMedia: StateFlow<List<DownloadedMediaEntity>> = dao.observeDownloadedMedia()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedPostIds: StateFlow<Set<Long>> = dao.observeDownloadedMediaIds()
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val doujinFavorites: StateFlow<List<DoujinSummary>> = dao.observeDoujinFavorites()
+        .map { list -> list.map { it.toSummary() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val doujinFavoriteKeys: StateFlow<Set<String>> = dao.observeDoujinFavoriteKeys()
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val downloadedDoujins: StateFlow<List<DownloadedDoujinEntity>> = dao.observeDownloadedDoujins()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedDoujinKeys: StateFlow<Set<String>> = dao.observeDownloadedDoujinKeys()
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val doujinProgressMap: StateFlow<Map<String, Pair<Int, Int>>> = dao.observeDoujinProgress()
+        .map { list -> list.associate { it.uniqueKey to (it.lastPage to it.totalPages) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     private var autocompleteJob: Job? = null
     private var fetchJob: Job? = null
+    private var doujinFetchJob: Job? = null
+    private var reelsFetchJob: Job? = null
 
     init {
         viewModelScope.launch {
             settingsRepo.settingsFlow.first()
             loadPosts(reset = true)
             refreshCacheSize()
-            refreshLocalDownloads()
+            syncExistingDownloads()
         }
     }
+
+    // ==================== MULTI-BOORU EXPLORE ====================
 
     private fun buildEffectiveTags(state: ExploreUiState, currentSettings: AppSettings): String {
         val parts = mutableListOf<String>()
         parts.addAll(state.queryTags.filter { it.isNotBlank() })
+
+        // Danbooru anonymous only allows max 2 tags, so don't append blacklist/extra modifiers when on Danbooru
+        if (currentSettings.activeBooru == BooruSource.DANBOORU) {
+            state.mediaFilter.tagModifier?.split(" ")?.firstOrNull()?.let { mod ->
+                if (parts.size < 2 && mod.isNotBlank()) parts.add(mod)
+            }
+            if (parts.size < 2) {
+                state.sortMode.tagModifier?.let { parts.add(it) }
+            }
+            return parts.take(2).joinToString(" ")
+        }
 
         state.mediaFilter.tagModifier?.let { mod ->
             mod.split(" ").forEach { token ->
@@ -211,13 +308,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val effectiveTags = buildEffectiveTags(_exploreState.value, currentSettings)
-                val fetched = api.fetchPosts(
+                val fetched = api.fetchPostsForSource(
+                    source = currentSettings.activeBooru,
                     tags = effectiveTags,
                     page = nextPage,
                     limit = 40,
-                    userId = currentSettings.userId,
-                    apiKey = currentSettings.apiKey
+                    r34UserId = currentSettings.userId,
+                    r34ApiKey = currentSettings.apiKey,
+                    gelbooruUserId = currentSettings.gelbooruUserId,
+                    gelbooruApiKey = currentSettings.gelbooruApiKey
                 )
+
+                // Pre-populate tag categories if provided by Danbooru or e621
+                val preloadedCats = mutableMapOf<String, TagCategory>()
+                fetched.forEach { p ->
+                    if (p.preloadedTagCategories.isNotEmpty()) preloadedCats.putAll(p.preloadedTagCategories)
+                }
+                if (preloadedCats.isNotEmpty()) {
+                    _tagCategoryCache.update { it + preloadedCats }
+                }
 
                 _exploreState.update { prev ->
                     val merged = if (reset) {
@@ -232,7 +341,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isRefreshing = false,
                         isLoadingMore = false,
-                        endReached = fetched.size < 20,
+                        endReached = fetched.size < 15,
                         errorMessage = null,
                         needsApiAuth = false
                     )
@@ -263,6 +372,285 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun setActiveBooru(source: BooruSource) {
+        if (settings.value.activeBooru == source) return
+        viewModelScope.launch {
+            settingsRepo.setActiveBooru(source)
+            delay(80)
+            _exploreState.update { it.copy(posts = emptyList(), endReached = false) }
+            loadPosts(reset = true)
+        }
+    }
+
+    // ==================== TIKTOK REELS VIDEO FEED ====================
+
+    fun loadReels(reset: Boolean = false) {
+        val current = _reelsState.value
+        if (!reset && (current.isLoading || current.isLoadingMore || current.endReached)) return
+
+        reelsFetchJob?.cancel()
+        reelsFetchJob = viewModelScope.launch {
+            val nextPage = if (reset) 0 else current.currentPage + 1
+            val s = settings.value
+            _reelsState.update {
+                it.copy(
+                    isLoading = reset,
+                    isLoadingMore = !reset,
+                    errorMessage = null
+                )
+            }
+            try {
+                val baseTags = _exploreState.value.queryTags.toMutableList()
+                val videoTag = if (s.activeBooru == BooruSource.E621) "type:webm" else "video"
+                if (baseTags.none { it.equals(videoTag, ignoreCase = true) }) {
+                    baseTags.add(videoTag)
+                }
+                if (s.activeBooru != BooruSource.DANBOORU) {
+                    s.blacklist.forEach { b ->
+                        val neg = "-${b.removePrefix("-")}"
+                        if (baseTags.none { it.equals(neg, ignoreCase = true) }) baseTags.add(neg)
+                    }
+                }
+                val fetched = api.fetchPostsForSource(
+                    source = s.activeBooru,
+                    tags = baseTags.joinToString(" "),
+                    page = nextPage,
+                    limit = 35,
+                    r34UserId = s.userId,
+                    r34ApiKey = s.apiKey,
+                    gelbooruUserId = s.gelbooruUserId,
+                    gelbooruApiKey = s.gelbooruApiKey
+                ).filter { it.mediaType == MediaType.VIDEO }
+
+                _reelsState.update { prev ->
+                    val merged = if (reset) fetched else {
+                        val seen = prev.videos.map { it.id }.toHashSet()
+                        prev.videos + fetched.filterNot { seen.contains(it.id) }
+                    }
+                    prev.copy(
+                        videos = merged,
+                        currentPage = nextPage,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        endReached = fetched.isEmpty()
+                    )
+                }
+            } catch (e: Exception) {
+                _reelsState.update {
+                    it.copy(isLoading = false, isLoadingMore = false, errorMessage = e.message)
+                }
+            }
+        }
+    }
+
+    // ==================== MULTI-SOURCE DOUJINSHI / MANGAS ====================
+
+    fun loadDoujins(reset: Boolean = false, isPullToRefresh: Boolean = false, customQuery: String? = null) {
+        val current = _doujinState.value
+        val targetQuery = customQuery ?: current.query
+        if (!reset && (current.isLoading || current.isLoadingMore || current.endReached)) return
+
+        doujinFetchJob?.cancel()
+        doujinFetchJob = viewModelScope.launch {
+            val nextPage = if (reset) 0 else current.currentPage + 1
+            val s = settings.value
+            _doujinState.update {
+                it.copy(
+                    query = targetQuery,
+                    isLoading = reset && !isPullToRefresh,
+                    isRefreshing = isPullToRefresh,
+                    isLoadingMore = !reset,
+                    errorMessage = null,
+                    cloudflareUrl = null
+                )
+            }
+
+            try {
+                val fetched = doujinApi.fetchGalleries(
+                    source = s.activeDoujinSource,
+                    query = targetQuery,
+                    language = s.doujinLanguage,
+                    page = nextPage
+                )
+                _doujinState.update { prev ->
+                    val merged = if (reset) fetched else {
+                        val seen = prev.items.map { it.uniqueKey }.toHashSet()
+                        prev.items + fetched.filterNot { seen.contains(it.uniqueKey) }
+                    }
+                    prev.copy(
+                        items = merged,
+                        currentPage = nextPage,
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        endReached = fetched.isEmpty(),
+                        errorMessage = null,
+                        cloudflareUrl = null
+                    )
+                }
+            } catch (e: CloudflareChallengeException) {
+                _doujinState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        errorMessage = e.message,
+                        cloudflareUrl = e.targetUrl
+                    )
+                }
+            } catch (e: Exception) {
+                _doujinState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        errorMessage = e.message ?: "Erreur chargement mangas"
+                    )
+                }
+            }
+        }
+    }
+
+    fun ensureDoujinsLoaded() {
+        val st = _doujinState.value
+        if (st.items.isEmpty() && !st.isLoading && st.errorMessage == null) {
+            loadDoujins(reset = true)
+        }
+    }
+
+    fun setActiveDoujinSource(source: DoujinSource) {
+        viewModelScope.launch {
+            settingsRepo.setActiveDoujinSource(source)
+            delay(80)
+            _doujinState.update { it.copy(items = emptyList(), endReached = false) }
+            loadDoujins(reset = true)
+        }
+    }
+
+    fun setDoujinLanguage(language: DoujinLanguage) {
+        viewModelScope.launch {
+            settingsRepo.setDoujinLanguage(language)
+            delay(80)
+            loadDoujins(reset = true)
+        }
+    }
+
+    fun setReadingMode(mode: ReadingMode) = viewModelScope.launch {
+        settingsRepo.setReadingMode(mode)
+    }
+
+    fun setCloudflareWebUrl(url: String) {
+        _cloudflareWebUrl.value = url
+    }
+
+    fun openDoujin(summary: DoujinSummary) {
+        val savedPage = doujinProgressMap.value[summary.uniqueKey]?.first ?: 0
+        _doujinReaderState.value = DoujinReaderUiState(
+            summary = summary,
+            initialPage = savedPage,
+            isLoading = true
+        )
+        viewModelScope.launch {
+            // If downloaded offline, open straight from disk!
+            val offlineEntity = dao.getDownloadedDoujin(summary.uniqueKey)
+            if (offlineEntity != null) {
+                val detail = withContext(Dispatchers.IO) { downloader.loadOfflineDoujinDetail(offlineEntity) }
+                if (detail.pages.isNotEmpty()) {
+                    _doujinReaderState.update {
+                        it.copy(detail = detail, isLoading = false, errorMessage = null, cloudflareUrl = null)
+                    }
+                    return@launch
+                }
+            }
+
+            try {
+                val detail = doujinApi.fetchDetail(summary)
+                _doujinReaderState.update {
+                    it.copy(detail = detail, isLoading = false, errorMessage = null, cloudflareUrl = null)
+                }
+            } catch (e: CloudflareChallengeException) {
+                _doujinReaderState.update {
+                    it.copy(isLoading = false, errorMessage = e.message, cloudflareUrl = e.targetUrl)
+                }
+            } catch (e: Exception) {
+                _doujinReaderState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "Erreur ouverture manga")
+                }
+            }
+        }
+    }
+
+    fun openOfflineDoujin(entity: DownloadedDoujinEntity) {
+        val summary = entity.toSummary()
+        val savedPage = doujinProgressMap.value[summary.uniqueKey]?.first ?: 0
+        _doujinReaderState.value = DoujinReaderUiState(summary = summary, initialPage = savedPage, isLoading = true)
+        viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) { downloader.loadOfflineDoujinDetail(entity) }
+            _doujinReaderState.update { it.copy(detail = detail, isLoading = false) }
+        }
+    }
+
+    fun retryOpenDoujin() {
+        _doujinReaderState.value.summary?.let { openDoujin(it) }
+    }
+
+    suspend fun resolveDoujinPageUrl(rawPageRef: String): String {
+        return doujinApi.resolvePageImageUrl(rawPageRef)
+    }
+
+    fun saveDoujinProgress(uniqueKey: String, pageIdx: Int, totalPages: Int) {
+        viewModelScope.launch {
+            dao.upsertDoujinProgress(DoujinProgressEntity(uniqueKey = uniqueKey, lastPage = pageIdx, totalPages = totalPages))
+        }
+    }
+
+    fun toggleDoujinFavorite(summary: DoujinSummary) {
+        viewModelScope.launch {
+            if (doujinFavoriteKeys.value.contains(summary.uniqueKey)) {
+                dao.deleteDoujinFavorite(summary.uniqueKey)
+                _snackbarEvents.tryEmit("Manga retiré des favoris")
+            } else {
+                dao.upsertDoujinFavorite(summary.toFavoriteEntity())
+                _snackbarEvents.tryEmit("Manga ajouté aux favoris")
+            }
+        }
+    }
+
+    fun downloadDoujinOffline(detail: DoujinDetail) {
+        val key = detail.summary.uniqueKey
+        if (_activeDownloadTasks.value.containsKey(key)) return
+
+        viewModelScope.launch {
+            _snackbarEvents.tryEmit("Téléchargement de « ${detail.summary.title.take(28)} »...")
+            _activeDownloadTasks.update {
+                it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), 0, detail.pages.size))
+            }
+            val res = downloader.downloadDoujin(detail, doujinApi) { current, total ->
+                _activeDownloadTasks.update {
+                    it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), current, total))
+                }
+            }
+            _activeDownloadTasks.update { it - key }
+
+            res.onSuccess { entity ->
+                dao.upsertDownloadedDoujin(entity)
+                _snackbarEvents.tryEmit("Manga téléchargé hors-ligne (${entity.pageCount} pages) !")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit("Erreur téléchargement manga : ${err.message}")
+            }
+        }
+    }
+
+    fun deleteOfflineDoujin(entity: DownloadedDoujinEntity) {
+        viewModelScope.launch {
+            downloader.deleteOfflineDoujin(entity)
+            dao.deleteDownloadedDoujin(entity.uniqueKey)
+            _snackbarEvents.tryEmit("Manga hors-ligne supprimé")
+        }
+    }
+
+    // ==================== SEARCH & AUTOCOMPLETE ====================
 
     fun applySearchTags(tags: List<String>) {
         val cleaned = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -313,7 +701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingAutocomplete.value = true
             delay(200)
             val s = settings.value
-            val suggestions = api.fetchAutocomplete(normalized, s.userId, s.apiKey)
+            val suggestions = api.fetchAutocompleteForSource(s.activeBooru, normalized, s.userId, s.apiKey)
             _autocomplete.value = suggestions
             _isLoadingAutocomplete.value = false
         }
@@ -324,6 +712,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _autocomplete.value = emptyList()
         _isLoadingAutocomplete.value = false
     }
+
+    // ==================== VIEWER, FAVORITES & COLLECTIONS ====================
 
     fun openViewer(posts: List<Post>, index: Int, sourceTitle: String, fromExplore: Boolean) {
         if (posts.isEmpty()) return
@@ -346,8 +736,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadPostDetails(post: Post) {
         if (post.isLocalFile) return
-        loadCommentsForPost(post.id)
-        loadTagCategoriesForPost(post)
+        if (post.booruSource == BooruSource.RULE34) {
+            loadCommentsForPost(post.id)
+            loadTagCategoriesForPost(post)
+        }
     }
 
     private fun loadCommentsForPost(postId: Long) {
@@ -398,23 +790,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadPost(post: Post) {
+        if (post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
+        viewModelScope.launch {
+            _downloadingPostIds.update { it + post.id }
+            val result = downloader.downloadPost(post, settings.value.hideFromGallery)
+            _downloadingPostIds.update { it - post.id }
+            result.onSuccess { outcome ->
+                dao.upsertDownloadedMedia(outcome.entity)
+                _snackbarEvents.tryEmit(outcome.message)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit("Erreur téléchargement : ${err.message}")
+            }
+        }
+    }
+
     fun downloadMultiplePosts(posts: List<Post>) {
         val targets = posts.filterNot { it.isLocalFile || _downloadingPostIds.value.contains(it.id) }
         if (targets.isEmpty()) return
+        val batchKey = "batch_${System.currentTimeMillis()}"
         viewModelScope.launch {
             _snackbarEvents.tryEmit("Téléchargement de ${targets.size} fichier(s)...")
+            _activeDownloadTasks.update {
+                it + (batchKey to DownloadTaskProgress(batchKey, "Lot de ${targets.size} fichiers", 0, targets.size))
+            }
             var okCount = 0
-            targets.forEach { post ->
+            targets.forEachIndexed { idx, post ->
                 _downloadingPostIds.update { it + post.id }
                 val res = downloader.downloadPost(post, settings.value.hideFromGallery)
                 _downloadingPostIds.update { it - post.id }
-                if (res.isSuccess) {
+                res.onSuccess { outcome ->
+                    dao.upsertDownloadedMedia(outcome.entity)
                     okCount++
-                    _downloadedPostIds.update { it + post.id }
+                }
+                _activeDownloadTasks.update {
+                    it + (batchKey to DownloadTaskProgress(batchKey, "Lot de ${targets.size} fichiers", idx + 1, targets.size))
                 }
             }
-            refreshLocalDownloads()
+            _activeDownloadTasks.update { it - batchKey }
             _snackbarEvents.tryEmit("$okCount / ${targets.size} fichier(s) téléchargé(s)")
+        }
+    }
+
+    fun syncExistingDownloads() {
+        viewModelScope.launch {
+            val existingIds = dao.observeDownloadedMediaIds().first().toHashSet()
+            val discovered = downloader.discoverExistingDownloads()
+            discovered.forEach { entity ->
+                if (!existingIds.contains(entity.id)) {
+                    dao.upsertDownloadedMedia(entity)
+                }
+            }
+        }
+    }
+
+    fun deleteDownloadedPost(post: Post) {
+        viewModelScope.launch {
+            val entity = dao.getDownloadedMediaById(post.id)
+            if (entity != null) {
+                downloader.deleteDownloadedMedia(entity)
+                dao.deleteDownloadedMedia(post.id)
+                _snackbarEvents.tryEmit("Fichier supprimé")
+            } else if (post.isLocalFile) {
+                val f = File(post.source.removePrefix("file://"))
+                if (f.exists()) f.delete()
+                dao.deleteDownloadedMedia(post.id)
+                _snackbarEvents.tryEmit("Fichier supprimé")
+            }
         }
     }
 
@@ -434,13 +876,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun observePostsInCollection(collectionId: Long): Flow<List<Post>> {
-        return dao.observePostsInCollection(collectionId).map { list -> list.map { it.toPost() } }
-    }
+    fun observePostsInCollection(collectionId: Long): Flow<List<Post>> =
+        dao.observePostsInCollection(collectionId).map { list -> list.map { it.toPost() } }
 
-    fun observeCollectionIdsForPost(postId: Long): Flow<Set<Long>> {
-        return dao.observeCollectionIdsForPost(postId).map { it.toSet() }
-    }
+    fun observeCollectionIdsForPost(postId: Long): Flow<Set<Long>> =
+        dao.observeCollectionIdsForPost(postId).map { it.toSet() }
 
     fun togglePostInCollection(post: Post, collectionId: Long, currentlyIn: Boolean) {
         if (post.isLocalFile) return
@@ -463,63 +903,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteSavedSearch(id: Long) {
-        viewModelScope.launch { dao.deleteSavedSearch(id) }
+    fun deleteSavedSearch(id: Long) = viewModelScope.launch { dao.deleteSavedSearch(id) }
+    fun deleteSearchHistoryItem(query: String) = viewModelScope.launch { dao.deleteSearchHistoryItem(query) }
+    fun clearSearchHistory() = viewModelScope.launch {
+        dao.clearSearchHistory()
+        _snackbarEvents.tryEmit("Historique de recherche effacé")
+    }
+    fun clearViewHistory() = viewModelScope.launch {
+        dao.clearViewHistory()
+        _snackbarEvents.tryEmit("Historique de navigation effacé")
     }
 
-    fun deleteSearchHistoryItem(query: String) {
-        viewModelScope.launch { dao.deleteSearchHistoryItem(query) }
-    }
-
-    fun clearSearchHistory() {
-        viewModelScope.launch {
-            dao.clearSearchHistory()
-            _snackbarEvents.tryEmit("Historique de recherche effacé")
-        }
-    }
-
-    fun clearViewHistory() {
-        viewModelScope.launch {
-            dao.clearViewHistory()
-            _snackbarEvents.tryEmit("Historique de navigation effacé")
-        }
-    }
-
-    fun downloadPost(post: Post) {
-        if (post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
-        viewModelScope.launch {
-            _downloadingPostIds.update { it + post.id }
-            val result = downloader.downloadPost(post, settings.value.hideFromGallery)
-            _downloadingPostIds.update { it - post.id }
-            result.onSuccess { msg ->
-                _downloadedPostIds.update { it + post.id }
-                refreshLocalDownloads()
-                _snackbarEvents.tryEmit(msg)
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit("Erreur téléchargement : ${err.message}")
-            }
-        }
-    }
-
-    fun refreshLocalDownloads() {
-        viewModelScope.launch {
-            _privateDownloads.value = downloader.listPrivateDownloadsAsPosts()
-            _downloadedPostIds.value = downloader.scanDownloadedPostIds()
-        }
-    }
-
-    fun deletePrivateDownload(post: Post) {
-        viewModelScope.launch {
-            if (downloader.deletePrivateFile(post)) {
-                refreshLocalDownloads()
-                _snackbarEvents.tryEmit("Fichier privé supprimé")
-            }
-        }
-    }
-
-    suspend fun prepareShareableMedia(post: Post): Result<Pair<Uri, String>> {
-        return downloader.prepareShareableMedia(post)
-    }
+    suspend fun prepareShareableMedia(post: Post): Result<Pair<Uri, String>> =
+        downloader.prepareShareableMedia(post)
 
     fun importRule34AccountFavorites() {
         val currentSettings = settings.value
@@ -544,9 +940,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         apiKey = currentSettings.apiKey
                     )
                     if (batch.isEmpty()) break
-                    batch.forEach { post ->
-                        dao.upsertFavorite(post.toFavoriteEntity())
-                    }
+                    batch.forEach { post -> dao.upsertFavorite(post.toFavoriteEntity()) }
                     totalImported += batch.size
                     if (batch.size < 100) break
                 }
@@ -601,7 +995,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveApiCredentials(userId: String, apiKey: String, reloadAfter: Boolean = true) {
         viewModelScope.launch {
             settingsRepo.setApiCredentials(userId, apiKey)
-            _snackbarEvents.tryEmit("Identifiants API enregistrés")
+            _snackbarEvents.tryEmit("Identifiants Rule34 enregistrés")
             if (reloadAfter) {
                 delay(120)
                 loadPosts(reset = true)
@@ -609,9 +1003,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun testApiConnection(userId: String, apiKey: String): Result<Int> {
-        return api.testConnection(userId, apiKey)
+    fun saveGelbooruCredentials(userId: String, apiKey: String) {
+        viewModelScope.launch {
+            settingsRepo.setGelbooruCredentials(userId, apiKey)
+            _snackbarEvents.tryEmit("Identifiants Gelbooru enregistrés")
+            if (settings.value.activeBooru == BooruSource.GELBOORU) {
+                delay(100)
+                loadPosts(reset = true)
+            }
+        }
     }
+
+    suspend fun testApiConnection(userId: String, apiKey: String): Result<Int> =
+        api.testConnection(userId, apiKey)
 
     fun addBlacklistTag(tag: String) {
         viewModelScope.launch {

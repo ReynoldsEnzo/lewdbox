@@ -1,0 +1,496 @@
+package com.r34browser.app.ui.screens
+
+import android.content.Intent
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.r34browser.app.data.model.Post
+import com.r34browser.app.ui.ReelsUiState
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+
+private val REELS_SPEEDS = listOf(0.5f, 1.0f, 1.5f, 2.0f)
+
+@Composable
+fun ReelsScreen(
+    state: ReelsUiState,
+    okHttpClient: OkHttpClient,
+    favoriteIds: Set<Long>,
+    downloadingIds: Set<Long>,
+    downloadedIds: Set<Long>,
+    muteByDefault: Boolean,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
+    onToggleFavorite: (Post) -> Unit,
+    onDownloadPost: (Post) -> Unit,
+    onSearchTag: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var globalMuted by remember { mutableStateOf(muteByDefault) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        when {
+            state.isLoading && state.videos.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(10.dp))
+                        Text("Chargement des vidéos...", color = Color.White)
+                    }
+                }
+            }
+
+            state.errorMessage != null && state.videos.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Text("Erreur chargement vidéos", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text(state.errorMessage, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                        Button(onClick = onRefresh) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Réessayer")
+                        }
+                    }
+                }
+            }
+
+            state.videos.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Aucune vidéo trouvée pour ces tags.", color = Color.White)
+                        Button(onClick = onBack) { Text("Retour") }
+                    }
+                }
+            }
+
+            else -> {
+                val pagerState = rememberPagerState(pageCount = { state.videos.size })
+
+                LaunchedEffect(pagerState.currentPage, state.videos.size) {
+                    if (pagerState.currentPage >= state.videos.size - 4) {
+                        onLoadMore()
+                    }
+                }
+
+                VerticalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize()
+                ) { pageIdx ->
+                    val post = state.videos[pageIdx]
+                    ReelVideoItem(
+                        post = post,
+                        isActive = pagerState.currentPage == pageIdx,
+                        isMuted = globalMuted,
+                        onToggleMute = { globalMuted = !globalMuted },
+                        isFavorite = favoriteIds.contains(post.id),
+                        isDownloading = downloadingIds.contains(post.id),
+                        isDownloaded = downloadedIds.contains(post.id),
+                        okHttpClient = okHttpClient,
+                        onToggleFavorite = { onToggleFavorite(post) },
+                        onDownload = { onDownloadPost(post) },
+                        onSearchTag = onSearchTag
+                    )
+                }
+            }
+        }
+
+        // Top back + title bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)))
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .align(Alignment.TopCenter),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
+            }
+            Text(
+                text = "Reels Vidéos (${state.videos.size})",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun ReelVideoItem(
+    post: Post,
+    isActive: Boolean,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    isFavorite: Boolean,
+    isDownloading: Boolean,
+    isDownloaded: Boolean,
+    okHttpClient: OkHttpClient,
+    onToggleFavorite: () -> Unit,
+    onDownload: () -> Unit,
+    onSearchTag: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
+
+    var isPlaying by remember(post.id) { mutableStateOf(isActive) }
+    var isBuffering by remember(post.id) { mutableStateOf(true) }
+    var hasError by remember(post.id) { mutableStateOf(false) }
+    var showHeartAnim by remember(post.id) { mutableStateOf(false) }
+    var currentPosMs by remember(post.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(post.id) { mutableLongStateOf(0L) }
+    var speedIdx by remember(post.id) { mutableIntStateOf(1) }
+
+    val exoPlayer = remember(post.id) {
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(okHttpClient)))
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = if (isMuted) 0f else 1f
+                setMediaItem(MediaItem.fromUri(post.fileUrl))
+                prepare()
+            }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) exoPlayer.pause()
+            else if (event == Lifecycle.Event.ON_RESUME && isActive) exoPlayer.play()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    hasError = false
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+            }
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                hasError = true
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isActive) {
+        if (isActive) {
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        } else {
+            exoPlayer.pause()
+        }
+    }
+
+    LaunchedEffect(isMuted) { exoPlayer.volume = if (isMuted) 0f else 1f }
+    LaunchedEffect(speedIdx) { exoPlayer.setPlaybackSpeed(REELS_SPEEDS[speedIdx]) }
+    LaunchedEffect(showHeartAnim) {
+        if (showHeartAnim) {
+            delay(750)
+            showHeartAnim = false
+        }
+    }
+    LaunchedEffect(isActive, isPlaying) {
+        while (isActive) {
+            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
+            delay(250)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(post.id) {
+                detectTapGestures(
+                    onTap = {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!isFavorite) onToggleFavorite()
+                        showHeartAnim = true
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    keepScreenOn = true
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isBuffering && !hasError) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+
+        if (hasError) {
+            Button(onClick = {
+                hasError = false
+                isBuffering = true
+                exoPlayer.setMediaItem(MediaItem.fromUri(post.fileUrl))
+                exoPlayer.prepare()
+                exoPlayer.play()
+            }) {
+                Text("Réessayer la vidéo")
+            }
+        }
+
+        if (!isPlaying && !isBuffering && !hasError) {
+            Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.6f), modifier = Modifier.size(64.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Lire", tint = Color.White, modifier = Modifier.size(38.dp))
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showHeartAnim, enter = fadeIn(), exit = fadeOut()) {
+            Icon(Icons.Default.Favorite, contentDescription = null, tint = Color(0xFFFF5C8A), modifier = Modifier.size(86.dp))
+        }
+
+        // Right-side TikTok action rail
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 12.dp, bottom = 76.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            ReelRailButton(
+                icon = if (isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                label = "${post.score}",
+                tint = if (isFavorite) Color(0xFFFF5C8A) else Color.White,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleFavorite()
+                }
+            )
+            ReelRailButton(
+                icon = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                label = if (isDownloading) "..." else if (isDownloaded) "OK" else "DL",
+                tint = if (isDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                onClick = onDownload
+            )
+            ReelRailButton(
+                icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                label = if (isMuted) "Muet" else "Son",
+                tint = Color.White,
+                onClick = onToggleMute
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { speedIdx = (speedIdx + 1) % REELS_SPEEDS.size }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "${REELS_SPEEDS[speedIdx]}×",
+                        color = if (speedIdx != 1) MaterialTheme.colorScheme.primary else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            ReelRailButton(
+                icon = Icons.Default.Share,
+                label = "Lien",
+                tint = Color.White,
+                onClick = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, post.webUrl)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Partager"))
+                }
+            )
+        }
+
+        // Bottom metadata & progress slider
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomStart)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                .navigationBarsPadding()
+                .padding(start = 14.dp, end = 72.dp, bottom = 12.dp, top = 12.dp)
+        ) {
+            Text(
+                text = "${post.booruSource.shortLabel} #${post.id}" + if (post.hasSound) "  🔊" else "",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                post.tags.take(4).forEach { tag ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier.clickable { onSearchTag(tag) }
+                    ) {
+                        Text(
+                            text = "#$tag",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            if (durationMs > 0L) {
+                Spacer(Modifier.height(6.dp))
+                Slider(
+                    value = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                    onValueChange = { frac ->
+                        val t = (frac * durationMs).toLong()
+                        currentPosMs = t
+                        exoPlayer.seekTo(t)
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.height(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReelRailButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.55f),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
+}

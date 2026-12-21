@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.r34browser.app.data.local.SavedSearchEntity
+import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.MediaType
@@ -114,6 +116,8 @@ fun ExploreScreen(
     downloadingIds: Set<Long>,
     downloadedIds: Set<Long>,
     scrollToTopTrigger: Int,
+    onSelectBooru: (BooruSource) -> Unit,
+    onOpenReels: () -> Unit,
     onOpenSearch: () -> Unit,
     onApplyQuickQuery: (String) -> Unit,
     onClearSearch: () -> Unit,
@@ -226,7 +230,7 @@ fun ExploreScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = state.displayQuery.ifBlank { "Rechercher des tags r34..." },
+                            text = state.displayQuery.ifBlank { "Tags ${settings.activeBooru.shortLabel}..." },
                             color = if (state.displayQuery.isBlank()) {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
@@ -250,6 +254,24 @@ fun ExploreScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Reels vertical video feed button
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                ) {
+                    IconButton(
+                        onClick = onOpenReels,
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayCircle,
+                            contentDescription = "Mode Reels Vidéos",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
 
@@ -322,6 +344,25 @@ fun ExploreScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Multi-Booru source selector row
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(bottom = 2.dp)
+        ) {
+            items(BooruSource.entries) { src ->
+                FilterChip(
+                    selected = settings.activeBooru == src,
+                    onClick = { onSelectBooru(src) },
+                    label = { Text(src.shortLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                )
             }
         }
 

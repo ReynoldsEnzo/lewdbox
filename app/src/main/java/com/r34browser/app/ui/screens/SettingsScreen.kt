@@ -72,6 +72,7 @@ fun SettingsScreen(
     cacheSizeBytes: Long,
     isImportingFavorites: Boolean,
     onSaveApiCredentials: (String, String) -> Unit,
+    onSaveGelbooruCredentials: (String, String) -> Unit,
     onTestConnection: suspend (String, String) -> Result<Int>,
     onImportAccountFavorites: () -> Unit,
     onOpenApiWebHelper: () -> Unit,
@@ -97,6 +98,8 @@ fun SettingsScreen(
 ) {
     var userIdInput by remember(settings.userId) { mutableStateOf(settings.userId) }
     var apiKeyInput by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var gelUserIdInput by remember(settings.gelbooruUserId) { mutableStateOf(settings.gelbooruUserId) }
+    var gelApiKeyInput by remember(settings.gelbooruApiKey) { mutableStateOf(settings.gelbooruApiKey) }
     var smartPasteInput by remember { mutableStateOf("") }
     var blacklistInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
@@ -266,6 +269,38 @@ fun SettingsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Importer mes favoris rule34.xxx", fontSize = 12.sp)
                     }
+                }
+            }
+        }
+
+        // Optional Gelbooru API Key section
+        item {
+            SettingsCard(title = "Clé API Gelbooru (optionnelle)", icon = Icons.Default.Key) {
+                Text(
+                    "Danbooru, e621 et Realbooru fonctionnent sans clé. Si tu utilises Gelbooru, tu peux renseigner ta clé gratuite ici.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = gelUserIdInput,
+                    onValueChange = { gelUserIdInput = it },
+                    label = { Text("Gelbooru User ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = gelApiKeyInput,
+                    onValueChange = { gelApiKeyInput = it },
+                    label = { Text("Gelbooru API Key") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { onSaveGelbooruCredentials(gelUserIdInput, gelApiKeyInput) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Enregistrer Gelbooru")
                 }
             }
         }

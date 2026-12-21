@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,7 +45,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.r34browser.app.data.local.CollectionEntity
+import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 import kotlinx.coroutines.flow.Flow
@@ -73,26 +74,27 @@ fun LibraryScreen(
     favorites: List<Post>,
     favoriteIds: Set<Long>,
     downloadedIds: Set<Long>,
-    privateDownloads: List<Post>,
+    doujinFavorites: List<DoujinSummary>,
+    downloadedDoujinKeys: Set<String>,
+    doujinProgressMap: Map<String, Pair<Int, Int>>,
     collections: List<CollectionEntity>,
     viewHistory: List<Post>,
     gridColumns: Int,
     isImportingFavorites: Boolean,
     observeCollectionPosts: (Long) -> Flow<List<Post>>,
     onOpenPost: (List<Post>, Int, String) -> Unit,
+    onOpenDoujin: (DoujinSummary) -> Unit,
     onCreateCollection: (String) -> Unit,
     onDeleteCollection: (Long) -> Unit,
     onDownloadCollection: (List<Post>) -> Unit,
     onImportAccountFavorites: () -> Unit,
-    onClearHistory: () -> Unit,
-    onRefreshPrivateDownloads: () -> Unit
+    onClearHistory: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeCollection by remember { mutableStateOf<CollectionEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
 
-    // Local favorites filter & sort state
     var favSearchQuery by remember { mutableStateOf("") }
     var favTypeFilter by remember { mutableStateOf(LocalFavFilter.ALL) }
     var favSortByScore by remember { mutableStateOf(false) }
@@ -112,12 +114,6 @@ fun LibraryScreen(
             typeOk && queryOk
         }
         if (favSortByScore) base.sortedByDescending { it.score } else base
-    }
-
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == 3) {
-            onRefreshPrivateDownloads()
-        }
     }
 
     if (showCreateDialog) {
@@ -189,10 +185,7 @@ fun LibraryScreen(
             }
             if (collectionPosts.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "Aucun post dans cette collection.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Aucun post dans cette collection.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 PostsStaggeredGrid(
@@ -222,7 +215,7 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Bibliothèque", style = MaterialTheme.typography.titleLarge)
+            Text("Favoris & Listes", style = MaterialTheme.typography.titleLarge)
             when (selectedTab) {
                 0 -> TextButton(
                     onClick = onImportAccountFavorites,
@@ -236,18 +229,15 @@ fun LibraryScreen(
                         Text("Importer r34", fontSize = 12.sp)
                     }
                 }
-                1 -> TextButton(onClick = { showCreateDialog = true }) {
+                2 -> TextButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Collection")
                 }
-                2 -> if (viewHistory.isNotEmpty()) {
+                3 -> if (viewHistory.isNotEmpty()) {
                     TextButton(onClick = onClearHistory) {
                         Text("Effacer")
                     }
-                }
-                3 -> IconButton(onClick = onRefreshPrivateDownloads) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                 }
             }
         }
@@ -257,26 +247,10 @@ fun LibraryScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             edgePadding = 8.dp
         ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Favoris (${favorites.size})") }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Collections (${collections.size})") }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text("Historique") }
-            )
-            Tab(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
-                text = { Text("Hors-ligne (${privateDownloads.size})") }
-            )
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Posts (${favorites.size})") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Mangas (${doujinFavorites.size})") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Collections (${collections.size})") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Historique") })
         }
 
         when (selectedTab) {
@@ -294,14 +268,11 @@ fun LibraryScreen(
                         ) {
                             Text("Aucun favori pour l'instant", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Tous tes favoris sont stockés localement et sans limite. Tu peux aussi importer tes favoris existants depuis ton compte rule34.xxx !",
+                                "Tous tes favoris sont stockés localement et sans limite. Tu peux aussi importer tes favoris rule34.xxx !",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedButton(
-                                onClick = onImportAccountFavorites,
-                                enabled = !isImportingFavorites
-                            ) {
+                            OutlinedButton(onClick = onImportAccountFavorites, enabled = !isImportingFavorites) {
                                 Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Importer mes favoris rule34.xxx")
@@ -310,7 +281,6 @@ fun LibraryScreen(
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Local Favorites Search & Filter bar
                         OutlinedTextField(
                             value = favSearchQuery,
                             onValueChange = { favSearchQuery = it },
@@ -373,6 +343,35 @@ fun LibraryScreen(
             }
 
             1 -> {
+                if (doujinFavorites.isEmpty()) {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Aucun manga favori. Ajoute des doujinshis depuis l'onglet Mangas !",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(doujinFavorites, key = { it.uniqueKey }) { item ->
+                            DoujinCoverCard(
+                                item = item,
+                                isFavorite = true,
+                                isDownloaded = downloadedDoujinKeys.contains(item.uniqueKey),
+                                lastReadPage = doujinProgressMap[item.uniqueKey]?.first,
+                                onClick = { onOpenDoujin(item) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            2 -> {
                 if (collections.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
@@ -380,10 +379,7 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text("Aucune collection", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Crée des dossiers personnalisés pour trier tes favoris.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text("Crée des dossiers personnalisés pour trier tes favoris.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(onClick = { showCreateDialog = true }) {
                                 Icon(Icons.Default.Add, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
@@ -414,40 +410,19 @@ fun LibraryScreen(
                                     modifier = Modifier.padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
+                                    Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = col.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "${postsInCol.size} post(s)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Text(col.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Text("${postsInCol.size} post(s)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (postsInCol.isNotEmpty()) {
                                         IconButton(onClick = { onDownloadCollection(postsInCol) }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Download,
-                                                contentDescription = "Tout télécharger",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
+                                            Icon(Icons.Default.Download, contentDescription = "Tout télécharger", tint = MaterialTheme.colorScheme.primary)
                                         }
                                     }
                                     IconButton(onClick = { onDeleteCollection(col.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Supprimer",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -456,13 +431,10 @@ fun LibraryScreen(
                 }
             }
 
-            2 -> {
+            3 -> {
                 if (viewHistory.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            "Historique vide",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Historique vide", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     PostsStaggeredGrid(
@@ -474,41 +446,6 @@ fun LibraryScreen(
                         endReached = true,
                         showScrollToTopButton = true,
                         onPostClick = { idx -> onOpenPost(viewHistory, idx, "Historique") },
-                        onLoadMore = {}
-                    )
-                }
-            }
-
-            3 -> {
-                if (privateDownloads.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Aucun fichier privé hors-ligne", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Active « Téléchargements privés (.nomedia) » dans Réglages pour enregistrer tes médias ici sans qu'ils apparaissent dans la Galerie Samsung.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    PostsStaggeredGrid(
-                        posts = privateDownloads,
-                        columns = gridColumns,
-                        favoriteIds = emptySet(),
-                        downloadedIds = emptySet(),
-                        isLoadingMore = false,
-                        endReached = true,
-                        showScrollToTopButton = true,
-                        onPostClick = { idx -> onOpenPost(privateDownloads, idx, "Hors-ligne") },
                         onLoadMore = {}
                     )
                 }

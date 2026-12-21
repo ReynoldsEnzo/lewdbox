@@ -4,6 +4,10 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.r34browser.app.data.model.BooruSource
+import com.r34browser.app.data.model.DoujinSource
+import com.r34browser.app.data.model.DoujinSummary
+import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 
 @Entity(tableName = "favorite_posts")
@@ -19,7 +23,8 @@ data class FavoritePostEntity(
     val score: Int,
     val tags: String,
     val source: String,
-    val savedAt: Long = System.currentTimeMillis()
+    val savedAt: Long = System.currentTimeMillis(),
+    val booruSource: String = BooruSource.RULE34.name
 )
 
 fun FavoritePostEntity.toPost(): Post = Post(
@@ -33,7 +38,8 @@ fun FavoritePostEntity.toPost(): Post = Post(
     rating = rating,
     score = score,
     tags = tags.trim().split(Regex("\\s+")).filter { it.isNotBlank() },
-    source = source
+    source = source,
+    booruSource = BooruSource.fromName(booruSource)
 )
 
 fun Post.toFavoriteEntity(): FavoritePostEntity = FavoritePostEntity(
@@ -47,7 +53,8 @@ fun Post.toFavoriteEntity(): FavoritePostEntity = FavoritePostEntity(
     rating = rating,
     score = score,
     tags = rawTags,
-    source = source
+    source = source,
+    booruSource = booruSource.name
 )
 
 @Entity(tableName = "collections")
@@ -138,4 +145,113 @@ fun Post.toViewHistoryEntity(): ViewHistoryEntity = ViewHistoryEntity(
     score = score,
     tags = rawTags,
     source = source
+)
+
+/**
+ * Tracks ALL downloaded single posts (both public Gallery MediaStore AND private .nomedia)
+ * so they appear inside the dedicated Downloads tab with offline tag search!
+ */
+@Entity(tableName = "downloaded_media")
+data class DownloadedMediaEntity(
+    @PrimaryKey val id: Long,
+    val booruSource: String,
+    val fileName: String,
+    val localUri: String, // content:// or file:// URI
+    val localPath: String, // absolute path if private file, else empty
+    val mediaType: String,
+    val width: Int,
+    val height: Int,
+    val score: Int,
+    val tags: String,
+    val isPrivate: Boolean,
+    val fileSizeBytes: Long,
+    val downloadedAt: Long = System.currentTimeMillis()
+)
+
+fun DownloadedMediaEntity.toPost(): Post = Post(
+    id = id,
+    previewUrl = localUri,
+    sampleUrl = localUri,
+    fileUrl = localUri,
+    width = width,
+    height = height,
+    owner = if (isPrivate) "Privé (.nomedia)" else "Galerie",
+    rating = if (isPrivate) "private" else "gallery",
+    score = score,
+    tags = tags.trim().split(Regex("\\s+")).filter { it.isNotBlank() },
+    source = localPath.ifBlank { localUri },
+    isLocalFile = true,
+    booruSource = BooruSource.fromName(booruSource)
+)
+
+@Entity(tableName = "doujin_favorites")
+data class DoujinFavoriteEntity(
+    @PrimaryKey val uniqueKey: String,
+    val id: String,
+    val source: String,
+    val title: String,
+    val coverUrl: String,
+    val pageCount: Int,
+    val language: String,
+    val tags: String,
+    val token: String,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+fun DoujinFavoriteEntity.toSummary(): DoujinSummary = DoujinSummary(
+    id = id,
+    source = DoujinSource.fromName(source),
+    title = title,
+    coverUrl = coverUrl,
+    pageCount = pageCount,
+    language = language,
+    tags = tags.split(",").map { it.trim() }.filter { it.isNotBlank() },
+    token = token
+)
+
+fun DoujinSummary.toFavoriteEntity(): DoujinFavoriteEntity = DoujinFavoriteEntity(
+    uniqueKey = uniqueKey,
+    id = id,
+    source = source.name,
+    title = title,
+    coverUrl = coverUrl,
+    pageCount = pageCount,
+    language = language,
+    tags = tags.joinToString(", "),
+    token = token
+)
+
+@Entity(tableName = "downloaded_doujins")
+data class DownloadedDoujinEntity(
+    @PrimaryKey val uniqueKey: String,
+    val id: String,
+    val source: String,
+    val title: String,
+    val coverPath: String,
+    val folderPath: String,
+    val pageCount: Int,
+    val language: String,
+    val tags: String,
+    val totalSizeBytes: Long,
+    val downloadedAt: Long = System.currentTimeMillis()
+)
+
+fun DownloadedDoujinEntity.toSummary(): DoujinSummary = DoujinSummary(
+    id = id,
+    source = DoujinSource.fromName(source),
+    title = title,
+    coverUrl = coverPath,
+    pageCount = pageCount,
+    language = language,
+    tags = tags.split(",").map { it.trim() }.filter { it.isNotBlank() },
+    isOffline = true,
+    localFolderPath = folderPath
+)
+
+@Entity(tableName = "doujin_progress")
+data class DoujinProgressEntity(
+    @PrimaryKey val uniqueKey: String,
+    val lastPage: Int,
+    val totalPages: Int,
+    val updatedAt: Long = System.currentTimeMillis()
 )

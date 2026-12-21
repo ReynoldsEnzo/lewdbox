@@ -18,10 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -50,8 +52,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.ui.MainViewModel
+import com.r34browser.app.ui.screens.DoujinReaderScreen
+import com.r34browser.app.ui.screens.DoujinScreen
+import com.r34browser.app.ui.screens.DownloadsScreen
 import com.r34browser.app.ui.screens.ExploreScreen
 import com.r34browser.app.ui.screens.LibraryScreen
+import com.r34browser.app.ui.screens.ReelsScreen
 import com.r34browser.app.ui.screens.SearchScreen
 import com.r34browser.app.ui.screens.SettingsScreen
 import com.r34browser.app.ui.screens.ViewerScreen
@@ -60,12 +66,17 @@ import com.r34browser.app.ui.theme.R34BrowserTheme
 
 private object Routes {
     const val EXPLORE = "explore"
+    const val DOUJINS = "doujins"
     const val LIBRARY = "library"
-    const val WEB = "web"
+    const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val SEARCH = "search"
     const val VIEWER = "viewer"
+    const val REELS = "reels"
+    const val DOUJIN_READER = "doujin_reader"
+    const val WEB = "web"
     const val API_HELPER = "api_helper"
+    const val CLOUDFLARE_WEB = "cloudflare_web"
 }
 
 class MainActivity : AppCompatActivity() {
@@ -84,7 +95,6 @@ class MainActivity : AppCompatActivity() {
                 accentTheme = settings.accentTheme,
                 pureAmoledBlack = settings.pureAmoledBlack
             ) {
-                // Apply or remove FLAG_SECURE dynamically
                 LaunchedEffect(settings.privacyScreen) {
                     if (settings.privacyScreen) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -93,7 +103,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Trigger biometric prompt if lock enabled
                 LaunchedEffect(settings.biometricLock) {
                     if (!settings.biometricLock) {
                         isUnlocked = true
@@ -118,7 +127,6 @@ class MainActivity : AppCompatActivity() {
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            // Device has no lock screen configured; unlock gracefully
             isUnlocked = true
             return
         }
@@ -181,6 +189,10 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val exploreState by viewModel.exploreState.collectAsState()
+    val reelsState by viewModel.reelsState.collectAsState()
+    val doujinState by viewModel.doujinState.collectAsState()
+    val doujinReaderState by viewModel.doujinReaderState.collectAsState()
+    val cloudflareWebUrl by viewModel.cloudflareWebUrl.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
@@ -196,7 +208,13 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
     val loadingCommentsPostId by viewModel.loadingCommentsPostId.collectAsState()
     val downloadingIds by viewModel.downloadingPostIds.collectAsState()
     val downloadedIds by viewModel.downloadedPostIds.collectAsState()
-    val privateDownloads by viewModel.privateDownloads.collectAsState()
+    val downloadedMedia by viewModel.downloadedMedia.collectAsState()
+    val downloadedDoujins by viewModel.downloadedDoujins.collectAsState()
+    val downloadedDoujinKeys by viewModel.downloadedDoujinKeys.collectAsState()
+    val doujinFavorites by viewModel.doujinFavorites.collectAsState()
+    val doujinFavoriteKeys by viewModel.doujinFavoriteKeys.collectAsState()
+    val doujinProgressMap by viewModel.doujinProgressMap.collectAsState()
+    val activeDownloadTasks by viewModel.activeDownloadTasks.collectAsState()
     val isImportingFavorites by viewModel.isImportingFavorites.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     var exploreScrollToTopTrigger by remember { mutableIntStateOf(0) }
@@ -209,7 +227,13 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val showBottomBar = currentRoute in setOf(Routes.EXPLORE, Routes.LIBRARY, Routes.WEB, Routes.SETTINGS)
+    val showBottomBar = currentRoute in setOf(
+        Routes.EXPLORE,
+        Routes.DOUJINS,
+        Routes.LIBRARY,
+        Routes.DOWNLOADS,
+        Routes.SETTINGS
+    )
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -230,7 +254,20 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                             }
                         },
                         icon = { Icon(Icons.Default.Explore, contentDescription = "Explorer") },
-                        label = { Text("Explorer") }
+                        label = { Text("Explorer", fontSize = 11.sp) }
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.DOUJINS,
+                        onClick = {
+                            viewModel.ensureDoujinsLoaded()
+                            navController.navigate(Routes.DOUJINS) {
+                                popUpTo(Routes.EXPLORE) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Mangas") },
+                        label = { Text("Mangas", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.LIBRARY,
@@ -241,20 +278,21 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Bibliothèque") },
-                        label = { Text("Favoris") }
+                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Favoris") },
+                        label = { Text("Favoris", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
-                        selected = currentRoute == Routes.WEB,
+                        selected = currentRoute == Routes.DOWNLOADS,
                         onClick = {
-                            navController.navigate(Routes.WEB) {
+                            viewModel.syncExistingDownloads()
+                            navController.navigate(Routes.DOWNLOADS) {
                                 popUpTo(Routes.EXPLORE) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.Language, contentDescription = "Web") },
-                        label = { Text("Web") }
+                        icon = { Icon(Icons.Default.Download, contentDescription = "Téléchargements") },
+                        label = { Text("Téléch.", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.SETTINGS,
@@ -266,14 +304,15 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "Paramètres") },
-                        label = { Text("Réglages") }
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "Réglages") },
+                        label = { Text("Réglages", fontSize = 11.sp) }
                     )
                 }
             }
         }
     ) { innerPadding ->
-        val contentModifier = if (currentRoute == Routes.VIEWER) {
+        val isImmersiveRoute = currentRoute in setOf(Routes.VIEWER, Routes.REELS, Routes.DOUJIN_READER)
+        val contentModifier = if (isImmersiveRoute) {
             Modifier.fillMaxSize()
         } else {
             Modifier
@@ -295,6 +334,11 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     downloadingIds = downloadingIds,
                     downloadedIds = downloadedIds,
                     scrollToTopTrigger = exploreScrollToTopTrigger,
+                    onSelectBooru = { viewModel.setActiveBooru(it) },
+                    onOpenReels = {
+                        viewModel.loadReels(reset = true)
+                        navController.navigate(Routes.REELS)
+                    },
                     onOpenSearch = { navController.navigate(Routes.SEARCH) },
                     onApplyQuickQuery = { query ->
                         viewModel.applySearchTags(query.split(Regex("\\s+")).filter { it.isNotBlank() })
@@ -306,7 +350,7 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                         viewModel.openViewer(
                             posts = exploreState.posts,
                             index = index,
-                            sourceTitle = exploreState.displayQuery.ifBlank { "Explorer" },
+                            sourceTitle = exploreState.displayQuery.ifBlank { settings.activeBooru.label },
                             fromExplore = true
                         )
                         navController.navigate(Routes.VIEWER)
@@ -323,6 +367,83 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     },
                     onOpenApiSetup = { navController.navigate(Routes.API_HELPER) },
                     onOpenWebMode = { navController.navigate(Routes.WEB) }
+                )
+            }
+
+            composable(Routes.DOUJINS) {
+                DoujinScreen(
+                    state = doujinState,
+                    activeSource = settings.activeDoujinSource,
+                    activeLanguage = settings.doujinLanguage,
+                    favoriteKeys = doujinFavoriteKeys,
+                    downloadedKeys = downloadedDoujinKeys,
+                    progressMap = doujinProgressMap,
+                    onSourceChange = { viewModel.setActiveDoujinSource(it) },
+                    onLanguageChange = { viewModel.setDoujinLanguage(it) },
+                    onSearchSubmit = { viewModel.loadDoujins(reset = true, customQuery = it) },
+                    onRefresh = { viewModel.loadDoujins(reset = true, isPullToRefresh = true) },
+                    onLoadMore = { viewModel.loadDoujins(reset = false) },
+                    onOpenDoujin = { summary ->
+                        viewModel.openDoujin(summary)
+                        navController.navigate(Routes.DOUJIN_READER)
+                    },
+                    onOpenCloudflareWebView = { url ->
+                        viewModel.setCloudflareWebUrl(url)
+                        navController.navigate(Routes.CLOUDFLARE_WEB)
+                    }
+                )
+            }
+
+            composable(Routes.DOUJIN_READER) {
+                val activeKey = doujinReaderState.summary?.uniqueKey
+                val activeDl = activeDownloadTasks.firstOrNull { it.key == activeKey }
+                DoujinReaderScreen(
+                    detail = doujinReaderState.detail,
+                    isLoading = doujinReaderState.isLoading,
+                    errorMessage = doujinReaderState.errorMessage,
+                    cloudflareUrl = doujinReaderState.cloudflareUrl,
+                    initialPage = doujinReaderState.initialPage,
+                    readingMode = settings.readingMode,
+                    isFavorite = activeKey != null && doujinFavoriteKeys.contains(activeKey),
+                    isDownloaded = activeKey != null && downloadedDoujinKeys.contains(activeKey),
+                    activeDownload = activeDl,
+                    onResolvePageUrl = { viewModel.resolveDoujinPageUrl(it) },
+                    onSetReadingMode = { viewModel.setReadingMode(it) },
+                    onPageChanged = { page, total ->
+                        if (activeKey != null) viewModel.saveDoujinProgress(activeKey, page, total)
+                    },
+                    onToggleFavorite = { viewModel.toggleDoujinFavorite(it) },
+                    onDownloadDoujin = { viewModel.downloadDoujinOffline(it) },
+                    onSearchTagInDoujins = { tag ->
+                        viewModel.loadDoujins(reset = true, customQuery = tag)
+                        navController.popBackStack(Routes.DOUJINS, inclusive = false)
+                    },
+                    onOpenCloudflare = { url ->
+                        viewModel.setCloudflareWebUrl(url)
+                        navController.navigate(Routes.CLOUDFLARE_WEB)
+                    },
+                    onRetry = { viewModel.retryOpenDoujin() },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.REELS) {
+                ReelsScreen(
+                    state = reelsState,
+                    okHttpClient = viewModel.okHttpClient,
+                    favoriteIds = favoriteIds,
+                    downloadingIds = downloadingIds,
+                    downloadedIds = downloadedIds,
+                    muteByDefault = settings.muteVideosByDefault,
+                    onLoadMore = { viewModel.loadReels(reset = false) },
+                    onRefresh = { viewModel.loadReels(reset = true) },
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onDownloadPost = { viewModel.downloadPost(it) },
+                    onSearchTag = { tag ->
+                        viewModel.searchSingleTag(tag)
+                        navController.popBackStack(Routes.EXPLORE, inclusive = false)
+                    },
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -355,7 +476,9 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     favorites = favorites,
                     favoriteIds = favoriteIds,
                     downloadedIds = downloadedIds,
-                    privateDownloads = privateDownloads,
+                    doujinFavorites = doujinFavorites,
+                    downloadedDoujinKeys = downloadedDoujinKeys,
+                    doujinProgressMap = doujinProgressMap,
                     collections = collections,
                     viewHistory = viewHistory,
                     gridColumns = settings.gridColumns,
@@ -365,23 +488,43 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                         viewModel.openViewer(list, idx, title, fromExplore = false)
                         navController.navigate(Routes.VIEWER)
                     },
+                    onOpenDoujin = { summary ->
+                        viewModel.openDoujin(summary)
+                        navController.navigate(Routes.DOUJIN_READER)
+                    },
                     onCreateCollection = { viewModel.createCollection(it) },
                     onDeleteCollection = { viewModel.deleteCollection(it) },
                     onDownloadCollection = { viewModel.downloadMultiplePosts(it) },
                     onImportAccountFavorites = { viewModel.importRule34AccountFavorites() },
-                    onClearHistory = { viewModel.clearViewHistory() },
-                    onRefreshPrivateDownloads = { viewModel.refreshLocalDownloads() }
+                    onClearHistory = { viewModel.clearViewHistory() }
+                )
+            }
+
+            composable(Routes.DOWNLOADS) {
+                DownloadsScreen(
+                    downloadedMedia = downloadedMedia,
+                    downloadedDoujins = downloadedDoujins,
+                    activeTasks = activeDownloadTasks,
+                    gridColumns = settings.gridColumns,
+                    onRefreshScan = { viewModel.syncExistingDownloads() },
+                    onOpenMedia = { list, idx ->
+                        viewModel.openViewer(list, idx, "Téléchargements", fromExplore = false)
+                        navController.navigate(Routes.VIEWER)
+                    },
+                    onOpenOfflineDoujin = { entity ->
+                        viewModel.openOfflineDoujin(entity)
+                        navController.navigate(Routes.DOUJIN_READER)
+                    },
+                    onDeleteDoujin = { viewModel.deleteOfflineDoujin(it) }
                 )
             }
 
             composable(Routes.WEB) {
                 WebModeScreen(
                     apiHelperMode = false,
-                    onCredentialsDetected = { uid, key ->
-                        viewModel.saveApiCredentials(uid, key)
-                    },
+                    onCredentialsDetected = { uid, key -> viewModel.saveApiCredentials(uid, key) },
                     onMessage = { viewModel.showMessage(it) },
-                    onBack = { navController.navigate(Routes.EXPLORE) }
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -397,12 +540,27 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                 )
             }
 
+            composable(Routes.CLOUDFLARE_WEB) {
+                WebModeScreen(
+                    apiHelperMode = false,
+                    initialUrl = cloudflareWebUrl,
+                    cloudflareVerifyMode = true,
+                    onCredentialsDetected = { _, _ -> },
+                    onMessage = { viewModel.showMessage(it) },
+                    onBack = {
+                        navController.popBackStack()
+                        viewModel.loadDoujins(reset = true)
+                    }
+                )
+            }
+
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
                     cacheSizeBytes = cacheSizeBytes,
                     isImportingFavorites = isImportingFavorites,
                     onSaveApiCredentials = { uid, key -> viewModel.saveApiCredentials(uid, key) },
+                    onSaveGelbooruCredentials = { uid, key -> viewModel.saveGelbooruCredentials(uid, key) },
                     onTestConnection = { uid, key -> viewModel.testApiConnection(uid, key) },
                     onImportAccountFavorites = { viewModel.importRule34AccountFavorites() },
                     onOpenApiWebHelper = { navController.navigate(Routes.API_HELPER) },
@@ -449,7 +607,7 @@ private fun R34BrowserRoot(viewModel: MainViewModel) {
                     },
                     onCreateCollection = { viewModel.createCollection(it) },
                     onDownloadPost = { viewModel.downloadPost(it) },
-                    onDeletePrivateFile = { viewModel.deletePrivateDownload(it) },
+                    onDeletePrivateFile = { viewModel.deleteDownloadedPost(it) },
                     onPrepareShareMedia = { viewModel.prepareShareableMedia(it) },
                     onLoadPostDetails = { viewModel.loadPostDetails(it) },
                     onSearchTag = { tag ->

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -12,9 +14,13 @@ import androidx.room.RoomDatabase
         CollectionPostCrossRef::class,
         SavedSearchEntity::class,
         SearchHistoryEntity::class,
-        ViewHistoryEntity::class
+        ViewHistoryEntity::class,
+        DownloadedMediaEntity::class,
+        DoujinFavoriteEntity::class,
+        DownloadedDoujinEntity::class,
+        DoujinProgressEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,13 +30,86 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE favorite_posts ADD COLUMN booruSource TEXT NOT NULL DEFAULT 'RULE34'"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS downloaded_media (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        booruSource TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        localUri TEXT NOT NULL,
+                        localPath TEXT NOT NULL,
+                        mediaType TEXT NOT NULL,
+                        width INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        score INTEGER NOT NULL,
+                        tags TEXT NOT NULL,
+                        isPrivate INTEGER NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        downloadedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS doujin_favorites (
+                        uniqueKey TEXT NOT NULL PRIMARY KEY,
+                        id TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        coverUrl TEXT NOT NULL,
+                        pageCount INTEGER NOT NULL,
+                        language TEXT NOT NULL,
+                        tags TEXT NOT NULL,
+                        token TEXT NOT NULL,
+                        savedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS downloaded_doujins (
+                        uniqueKey TEXT NOT NULL PRIMARY KEY,
+                        id TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        coverPath TEXT NOT NULL,
+                        folderPath TEXT NOT NULL,
+                        pageCount INTEGER NOT NULL,
+                        language TEXT NOT NULL,
+                        tags TEXT NOT NULL,
+                        totalSizeBytes INTEGER NOT NULL,
+                        downloadedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS doujin_progress (
+                        uniqueKey TEXT NOT NULL PRIMARY KEY,
+                        lastPage INTEGER NOT NULL,
+                        totalPages INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "r34_browser.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

@@ -82,4 +82,56 @@ interface AppDao {
 
     @Query("DELETE FROM view_history")
     suspend fun clearViewHistory()
+
+    // Unified Downloads (Gallery + Private)
+    @Query("SELECT * FROM downloaded_media ORDER BY downloadedAt DESC")
+    fun observeDownloadedMedia(): Flow<List<DownloadedMediaEntity>>
+
+    @Query("SELECT id FROM downloaded_media")
+    fun observeDownloadedMediaIds(): Flow<List<Long>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownloadedMedia(item: DownloadedMediaEntity)
+
+    @Query("DELETE FROM downloaded_media WHERE id = :id")
+    suspend fun deleteDownloadedMedia(id: Long)
+
+    @Query("SELECT * FROM downloaded_media WHERE id = :id LIMIT 1")
+    suspend fun getDownloadedMediaById(id: Long): DownloadedMediaEntity?
+
+    // Doujin Favorites
+    @Query("SELECT * FROM doujin_favorites ORDER BY savedAt DESC")
+    fun observeDoujinFavorites(): Flow<List<DoujinFavoriteEntity>>
+
+    @Query("SELECT uniqueKey FROM doujin_favorites")
+    fun observeDoujinFavoriteKeys(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDoujinFavorite(item: DoujinFavoriteEntity)
+
+    @Query("DELETE FROM doujin_favorites WHERE uniqueKey = :key")
+    suspend fun deleteDoujinFavorite(key: String)
+
+    // Offline Downloaded Doujins
+    @Query("SELECT * FROM downloaded_doujins ORDER BY downloadedAt DESC")
+    fun observeDownloadedDoujins(): Flow<List<DownloadedDoujinEntity>>
+
+    @Query("SELECT uniqueKey FROM downloaded_doujins")
+    fun observeDownloadedDoujinKeys(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownloadedDoujin(item: DownloadedDoujinEntity)
+
+    @Query("DELETE FROM downloaded_doujins WHERE uniqueKey = :key")
+    suspend fun deleteDownloadedDoujin(key: String)
+
+    @Query("SELECT * FROM downloaded_doujins WHERE uniqueKey = :key LIMIT 1")
+    suspend fun getDownloadedDoujin(key: String): DownloadedDoujinEntity?
+
+    // Doujin Reading Progress
+    @Query("SELECT * FROM doujin_progress")
+    fun observeDoujinProgress(): Flow<List<DoujinProgressEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDoujinProgress(item: DoujinProgressEntity)
 }

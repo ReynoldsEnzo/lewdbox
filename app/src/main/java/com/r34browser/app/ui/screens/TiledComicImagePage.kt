@@ -1,9 +1,11 @@
 package com.r34browser.app.ui.screens
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
@@ -118,13 +120,26 @@ private class DecodedComicSession(
 }
 
 private suspend fun ensureComicFile(
+    context: Context,
     cacheDir: File,
     okHttpClient: OkHttpClient,
     post: Post,
     onProgress: (Float) -> Unit
 ): File = withContext(Dispatchers.IO) {
     if (post.isLocalFile) {
-        val local = File(post.source)
+        if (post.fileUrl.startsWith("content://")) {
+            val dir = File(cacheDir, "comic_hd_cache")
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, "local_${post.id}.img")
+            if (!target.exists() || target.length() == 0L) {
+                context.contentResolver.openInputStream(Uri.parse(post.fileUrl))?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IOException("Fichier Galerie illisible")
+            }
+            onProgress(1f)
+            return@withContext target
+        }
+        val local = File(post.source.removePrefix("file://"))
         if (!local.exists()) throw IOException("Fichier local introuvable")
         return@withContext local
     }
@@ -259,6 +274,7 @@ fun TiledComicImagePage(
         session = null
         try {
             val file = ensureComicFile(
+                context = context,
                 cacheDir = context.cacheDir,
                 okHttpClient = okHttpClient,
                 post = post,

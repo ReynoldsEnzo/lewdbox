@@ -9,6 +9,7 @@ import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.r34browser.app.data.api.DoujinApiClient
 import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.api.Rule34ApiClient
 import com.r34browser.app.data.backup.BackupManager
@@ -23,6 +24,8 @@ class R34Application : Application(), ImageLoaderFactory {
         private set
     lateinit var apiClient: Rule34ApiClient
         private set
+    lateinit var doujinApiClient: DoujinApiClient
+        private set
     lateinit var database: AppDatabase
         private set
     lateinit var settingsRepository: SettingsRepository
@@ -36,6 +39,7 @@ class R34Application : Application(), ImageLoaderFactory {
         super.onCreate()
         okHttpClient = NetworkConfig.createOkHttpClient()
         apiClient = Rule34ApiClient(okHttpClient)
+        doujinApiClient = DoujinApiClient(okHttpClient)
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
         mediaDownloader = MediaDownloader(this, okHttpClient)
@@ -61,7 +65,7 @@ class R34Application : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_media_cache"))
-                    .maxSizeBytes(300L * 1024L * 1024L) // 300 MB disk cache
+                    .maxSizeBytes(300L * 1024L * 1024L)
                     .build()
             }
             .crossfade(200)
