@@ -3,6 +3,7 @@ package com.r34browser.app.data.api
 import android.text.Html
 import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSort
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
 import kotlinx.coroutines.Dispatchers
@@ -40,12 +41,13 @@ class DoujinApiClient(
         source: DoujinSource,
         query: String,
         language: DoujinLanguage,
+        sort: DoujinSort = DoujinSort.POPULAR,
         page: Int // 0-indexed
     ): List<DoujinSummary> = when (source) {
-        DoujinSource.NHENTAI -> fetchNhentaiGalleries(query, language, page)
-        DoujinSource.HENTAIFOX -> fetchHentaiFoxGalleries(query, language, page)
-        DoujinSource.IMHENTAI -> fetchImHentaiGalleries(query, language, page)
-        DoujinSource.EHENTAI -> fetchEHentaiGalleries(query, language, page)
+        DoujinSource.NHENTAI -> fetchNhentaiGalleries(query, language, sort, page)
+        DoujinSource.HENTAIFOX -> fetchHentaiFoxGalleries(query, language, sort, page)
+        DoujinSource.IMHENTAI -> fetchImHentaiGalleries(query, language, sort, page)
+        DoujinSource.EHENTAI -> fetchEHentaiGalleries(query, language, sort, page)
     }
 
     suspend fun fetchDetail(summary: DoujinSummary): DoujinDetail = when (summary.source) {
@@ -80,6 +82,7 @@ class DoujinApiClient(
     private suspend fun fetchNhentaiGalleries(
         query: String,
         language: DoujinLanguage,
+        sort: DoujinSort,
         page: Int
     ): List<DoujinSummary> = withContext(Dispatchers.IO) {
         val cleaned = query.trim().removePrefix("#")
@@ -96,15 +99,25 @@ class DoujinApiClient(
             language.nhentaiTag?.let { add(it) }
         }.joinToString(" ")
 
-        val url = if (combinedQuery.isBlank()) {
+        val nhentaiSortParam = when (sort) {
+            DoujinSort.LATEST -> null
+            DoujinSort.POPULAR -> "popular"
+            DoujinSort.POPULAR_WEEK -> "popular-week"
+            DoujinSort.POPULAR_TODAY -> "popular-today"
+        }
+
+        val url = if (combinedQuery.isBlank() && nhentaiSortParam == null) {
             "https://nhentai.net/api/galleries/all".toHttpUrl().newBuilder()
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
         } else {
-            "https://nhentai.net/api/galleries/search".toHttpUrl().newBuilder()
-                .addQueryParameter("query", combinedQuery)
+            val b = "https://nhentai.net/api/galleries/search".toHttpUrl().newBuilder()
+                .addQueryParameter("query", combinedQuery.ifBlank { "*" })
                 .addQueryParameter("page", (page + 1).toString())
-                .build()
+            if (nhentaiSortParam != null) {
+                b.addQueryParameter("sort", nhentaiSortParam)
+            }
+            b.build()
         }
 
         val req = Request.Builder().url(url).get().build()
@@ -213,6 +226,7 @@ class DoujinApiClient(
     private suspend fun fetchHentaiFoxGalleries(
         query: String,
         language: DoujinLanguage,
+        sort: DoujinSort,
         page: Int
     ): List<DoujinSummary> = withContext(Dispatchers.IO) {
         val cleaned = query.trim().removePrefix("#")
@@ -224,20 +238,30 @@ class DoujinApiClient(
         }
 
         val pageNum = page + 1
+        val isPopular = sort != DoujinSort.LATEST
         val url = when {
             cleaned.isNotBlank() -> {
                 val q = if (language.hentaifoxSlug != null && !cleaned.contains(language.hentaifoxSlug, ignoreCase = true)) {
                     "$cleaned ${language.hentaifoxSlug}"
                 } else cleaned
-                "https://hentaifox.com/search/".toHttpUrl().newBuilder()
+                val b = "https://hentaifox.com/search/".toHttpUrl().newBuilder()
                     .addQueryParameter("q", q)
                     .addQueryParameter("page", pageNum.toString())
-                    .build()
-                    .toString()
+                if (isPopular) b.addQueryParameter("sort", "popular")
+                b.build().toString()
             }
             language.hentaifoxSlug != null -> {
-                if (pageNum == 1) "https://hentaifox.com/language/${language.hentaifoxSlug}/"
-                else "https://hentaifox.com/language/${language.hentaifoxSlug}/pag/$pageNum/"
+                if (isPopular) {
+                    if (pageNum == 1) "https://hentaifox.com/language/${language.hentaifoxSlug}/popular/"
+                    else "https://hentaifox.com/language/${language.hentaifoxSlug}/popular/pag/$pageNum/"
+                } else {
+                    if (pageNum == 1) "https://hentaifox.com/language/${language.hentaifoxSlug}/"
+                    else "https://hentaifox.com/language/${language.hentaifoxSlug}/pag/$pageNum/"
+                }
+            }
+            isPopular -> {
+                if (pageNum == 1) "https://hentaifox.com/popular/"
+                else "https://hentaifox.com/popular/pag/$pageNum/"
             }
             else -> {
                 if (pageNum == 1) "https://hentaifox.com/"
@@ -352,6 +376,7 @@ class DoujinApiClient(
     private suspend fun fetchImHentaiGalleries(
         query: String,
         language: DoujinLanguage,
+        sort: DoujinSort,
         page: Int
     ): List<DoujinSummary> = withContext(Dispatchers.IO) {
         val cleaned = query.trim().removePrefix("#")
@@ -363,11 +388,13 @@ class DoujinApiClient(
         }
 
         val pageNum = page + 1
+        val isPopular = sort != DoujinSort.LATEST
         val url = when {
             cleaned.isNotBlank() -> {
                 val b = "https://imhentai.xxx/search/".toHttpUrl().newBuilder()
                     .addQueryParameter("key", cleaned)
                     .addQueryParameter("page", pageNum.toString())
+                if (isPopular) b.addQueryParameter("pp", "1")
                 when (language) {
                     DoujinLanguage.ENGLISH -> b.addQueryParameter("en", "1")
                     DoujinLanguage.FRENCH -> b.addQueryParameter("fr", "1")
@@ -377,7 +404,11 @@ class DoujinApiClient(
                 b.build().toString()
             }
             language.hentaifoxSlug != null -> {
-                "https://imhentai.xxx/language/${language.hentaifoxSlug}/?page=$pageNum"
+                val popParam = if (isPopular) "&pp=1" else ""
+                "https://imhentai.xxx/language/${language.hentaifoxSlug}/?page=$pageNum$popParam"
+            }
+            isPopular -> {
+                "https://imhentai.xxx/popular/?page=$pageNum"
             }
             else -> {
                 if (pageNum == 1) "https://imhentai.xxx/" else "https://imhentai.xxx/?page=$pageNum"
@@ -492,6 +523,7 @@ class DoujinApiClient(
     private suspend fun fetchEHentaiGalleries(
         query: String,
         language: DoujinLanguage,
+        sort: DoujinSort,
         page: Int
     ): List<DoujinSummary> = withContext(Dispatchers.IO) {
         val effectiveQuery = buildList {
@@ -499,15 +531,26 @@ class DoujinApiClient(
             language.ehentaiTag?.let { add(it) }
         }.joinToString(" ")
 
-        val urlBuilder = "https://e-hentai.org/".toHttpUrl().newBuilder()
-        if (effectiveQuery.isNotBlank()) {
-            urlBuilder.addQueryParameter("f_search", effectiveQuery)
-        }
-        if (page > 0) {
-            urlBuilder.addQueryParameter("page", page.toString())
+        val isPopular = sort != DoujinSort.LATEST
+        val builtUrl = if (isPopular && effectiveQuery.isBlank() && page == 0) {
+            "https://e-hentai.org/popular".toHttpUrl()
+        } else {
+            val urlBuilder = "https://e-hentai.org/".toHttpUrl().newBuilder()
+            if (effectiveQuery.isNotBlank()) {
+                urlBuilder.addQueryParameter("f_search", effectiveQuery)
+            }
+            if (isPopular) {
+                // Filter to 4★+ top-rated galleries on E-Hentai
+                urlBuilder.addQueryParameter("f_sr", "on")
+                urlBuilder.addQueryParameter("f_srdd", "4")
+            }
+            if (page > 0) {
+                urlBuilder.addQueryParameter("page", page.toString())
+            }
+            urlBuilder.build()
         }
 
-        val req = Request.Builder().url(urlBuilder.build()).get().build()
+        val req = Request.Builder().url(builtUrl).get().build()
         val pairs = mutableListOf<Pair<String, String>>()
         okHttpClient.newCall(req).execute().use { res ->
             val html = res.body?.string().orEmpty()

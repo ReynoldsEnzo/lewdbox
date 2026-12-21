@@ -41,6 +41,13 @@ enum class DoujinLanguage(val label: String, val nhentaiTag: String?, val hentai
     JAPANESE("Japanese", "language:japanese", "japanese", "language:japanese")
 }
 
+enum class DoujinSort(val label: String) {
+    POPULAR("Best / Popular"),
+    POPULAR_WEEK("Top Week"),
+    POPULAR_TODAY("Top Today"),
+    LATEST("Latest")
+}
+
 enum class ReadingMode(val label: String) {
     WEBTOON("Vertical Scroll"),
     MANGA_RTL("Manga (R → L)"),

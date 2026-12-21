@@ -10,6 +10,7 @@ import coil.imageLoader
 import com.r34browser.app.BuildConfig
 import com.r34browser.app.R34Application
 import com.r34browser.app.data.api.CloudflareChallengeException
+import com.r34browser.app.data.api.DohDns
 import com.r34browser.app.data.api.MissingAuthException
 import com.r34browser.app.data.local.CollectionEntity
 import com.r34browser.app.data.local.CollectionPostCrossRef
@@ -28,6 +29,7 @@ import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinDetail
 import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSort
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.data.model.DownloadTaskProgress
@@ -281,10 +283,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            settingsRepo.settingsFlow.first()
+            val initial = settingsRepo.settingsFlow.first()
+            DohDns.enabled = initial.useDohDns
             loadPosts(reset = true)
             refreshCacheSize()
             syncExistingDownloads()
+        }
+        viewModelScope.launch {
+            settingsRepo.settingsFlow.collect { s ->
+                DohDns.enabled = s.useDohDns
+            }
         }
     }
 
@@ -892,6 +900,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     source = s.activeDoujinSource,
                     query = targetQuery,
                     language = s.doujinLanguage,
+                    sort = s.doujinSort,
                     page = nextPage
                 )
                 _doujinState.update { prev ->
@@ -953,6 +962,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.setDoujinLanguage(language)
             delay(80)
+            loadDoujins(reset = true)
+        }
+    }
+
+    fun setDoujinSort(sort: DoujinSort) {
+        viewModelScope.launch {
+            settingsRepo.setDoujinSort(sort)
+            delay(80)
+            _doujinState.update { it.copy(items = emptyList(), endReached = false) }
             loadDoujins(reset = true)
         }
     }
@@ -1515,6 +1533,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setPureAmoledBlack(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPureAmoledBlack(enabled) }
     fun setGridVideoPreview(enabled: Boolean) = viewModelScope.launch { settingsRepo.setGridVideoPreview(enabled) }
     fun setGridVideoPreviewWifiOnly(enabled: Boolean) = viewModelScope.launch { settingsRepo.setGridVideoPreviewWifiOnly(enabled) }
+    fun setUseDohDns(enabled: Boolean) = viewModelScope.launch {
+        DohDns.enabled = enabled
+        DohDns.clearCache()
+        settingsRepo.setUseDohDns(enabled)
+        _snackbarEvents.tryEmit(
+            if (enabled) "Encrypted DNS (Cloudflare 1.1.1.1 DoH) enabled" else "Switched back to System DNS"
+        )
+    }
 
     fun deleteLargestDownloads(limit: Int = 10) {
         viewModelScope.launch {

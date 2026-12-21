@@ -110,6 +110,7 @@ fun SettingsScreen(
     onSetMuteVideos: (Boolean) -> Unit,
     onSetGridVideoPreview: (Boolean) -> Unit,
     onSetGridVideoPreviewWifiOnly: (Boolean) -> Unit,
+    onSetUseDohDns: (Boolean) -> Unit,
     onSetRecordHistory: (Boolean) -> Unit,
     onSetBiometricLock: (Boolean) -> Unit,
     onSetPrivacyScreen: (Boolean) -> Unit,
@@ -176,7 +177,7 @@ fun SettingsScreen(
         item {
             SettingsCard(title = "Rule34 API Key (Free)", icon = Icons.Default.Key) {
                 Text(
-                    text = "rule34.xxx requires a free User ID + API Key (found at the bottom of Account → Options). Auto-detect them in 1 tap or paste them below.",
+                    text = "rule34.xxx requires a free account. Sign in first, then open Account → Options → bottom (API Access Credentials → Generate New Key & Save).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -198,7 +199,7 @@ fun SettingsScreen(
                         onClick = {
                             runCatching {
                                 context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://rule34.xxx/index.php?page=account&s=options"))
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://rule34.xxx/index.php?page=account&s=login"))
                                 )
                             }
                         },
@@ -521,6 +522,12 @@ fun SettingsScreen(
         // Section 5: Privacy & Security
         item {
             SettingsCard(title = "Privacy & Security", icon = Icons.Default.Lock) {
+                ToggleRow(
+                    title = "Encrypted DNS (Cloudflare 1.1.1.1 DoH)",
+                    subtitle = "Bypasses ISP DNS blocks and TLS errors on nhentai, HentaiFox, IMHentai, etc.",
+                    checked = settings.useDohDns,
+                    onCheckedChange = onSetUseDohDns
+                )
                 ToggleRow(
                     title = "Biometric / Device Lock",
                     subtitle = "Require fingerprint or device unlock on app launch",

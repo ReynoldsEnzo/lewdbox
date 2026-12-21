@@ -53,12 +53,16 @@ object NetworkConfig {
         host.contains("realbooru.com") -> "https://realbooru.com/"
         host.contains("nhentai.net") -> "https://nhentai.net/"
         host.contains("hentaifox.com") -> "https://hentaifox.com/"
+        host.contains("imhentai.xxx") -> "https://imhentai.xxx/"
+        host.contains("kemono.cr") || host.contains("kemono.su") -> "https://kemono.cr/"
+        host.contains("coomer.st") || host.contains("coomer.su") -> "https://coomer.st/"
         host.contains("e-hentai.org") || host.contains("hath.network") -> "https://e-hentai.org/"
         else -> REFERER
     }
 
     fun createOkHttpClient(): OkHttpClient {
         return OkHttpClient.Builder()
+            .dns(DohDns)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

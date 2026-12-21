@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSort
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
 import com.r34browser.app.ui.DoujinBrowseState
@@ -81,11 +82,13 @@ fun DoujinScreen(
     state: DoujinBrowseState,
     activeSource: DoujinSource,
     activeLanguage: DoujinLanguage,
+    activeSort: DoujinSort,
     favoriteKeys: Set<String>,
     downloadedKeys: Set<String>,
     progressMap: Map<String, Pair<Int, Int>>,
     onSourceChange: (DoujinSource) -> Unit,
     onLanguageChange: (DoujinLanguage) -> Unit,
+    onSortChange: (DoujinSort) -> Unit,
     onSearchSubmit: (String) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
@@ -171,8 +174,19 @@ fun DoujinScreen(
                 }
             }
 
-            // Language filter chips
+            // Sort + Language filter chips
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(DoujinSort.entries) { sort ->
+                    FilterChip(
+                        selected = activeSort == sort,
+                        onClick = { onSortChange(sort) },
+                        label = { Text(sort.label, fontSize = 11.sp, fontWeight = if (activeSort == sort) FontWeight.Bold else FontWeight.Normal) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
+                }
                 items(DoujinLanguage.entries) { lang ->
                     FilterChip(
                         selected = activeLanguage == lang,
@@ -267,6 +281,16 @@ fun DoujinScreen(
                         ) {
                             Text("${activeSource.label} Error", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                             Text(state.errorMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            if (state.errorMessage.contains("TLS", ignoreCase = true) ||
+                                state.errorMessage.contains("SSL", ignoreCase = true) ||
+                                state.errorMessage.contains("reset", ignoreCase = true)
+                            ) {
+                                Text(
+                                    text = "Your ISP may be blocking this domain. Make sure Encrypted DNS (1.1.1.1 DoH) is enabled in Settings, or use a VPN / Cloudflare WARP.",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 12.sp
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = onRefresh) {
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))

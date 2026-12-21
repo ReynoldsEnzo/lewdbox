@@ -12,6 +12,7 @@ import com.r34browser.app.BuildConfig
 import com.r34browser.app.data.model.AccentTheme
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinLanguage
+import com.r34browser.app.data.model.DoujinSort
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.LayoutMode
 import com.r34browser.app.data.model.MediaFilter
@@ -47,6 +48,7 @@ data class AppSettings(
     ),
     val activeDoujinSource: DoujinSource = DoujinSource.HENTAIFOX,
     val doujinLanguage: DoujinLanguage = DoujinLanguage.ALL,
+    val doujinSort: DoujinSort = DoujinSort.POPULAR,
     val readingMode: ReadingMode = ReadingMode.WEBTOON,
     val blacklist: List<String> = listOf("ai_generated", "scat", "gore"),
     val gridColumns: Int = 2,
@@ -69,6 +71,7 @@ data class AppSettings(
     val defaultMinScore: Int = 0,
     val gridVideoPreview: Boolean = false,
     val gridVideoPreviewWifiOnly: Boolean = true,
+    val useDohDns: Boolean = true,
     val searchPresets: List<SearchPreset> = DEFAULT_SEARCH_PRESETS
 ) {
     val hasApiCredentials: Boolean
@@ -98,6 +101,7 @@ class SettingsRepository(private val context: Context) {
         val SAVED_SUBREDDITS = stringPreferencesKey("saved_subreddits")
         val ACTIVE_DOUJIN_SOURCE = stringPreferencesKey("active_doujin_source")
         val DOUJIN_LANGUAGE = stringPreferencesKey("doujin_language")
+        val DOUJIN_SORT = stringPreferencesKey("doujin_sort")
         val READING_MODE = stringPreferencesKey("reading_mode")
         val BLACKLIST = stringPreferencesKey("blacklist")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
@@ -120,6 +124,7 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_MIN_SCORE = intPreferencesKey("default_min_score")
         val GRID_VIDEO_PREVIEW = booleanPreferencesKey("grid_video_preview")
         val GRID_VIDEO_PREVIEW_WIFI_ONLY = booleanPreferencesKey("grid_video_preview_wifi_only")
+        val USE_DOH_DNS = booleanPreferencesKey("use_doh_dns")
         val SEARCH_PRESETS = stringPreferencesKey("search_presets")
     }
 
@@ -148,6 +153,9 @@ class SettingsRepository(private val context: Context) {
         val doujinLanguage = runCatching {
             DoujinLanguage.valueOf(prefs[Keys.DOUJIN_LANGUAGE] ?: DoujinLanguage.ALL.name)
         }.getOrDefault(DoujinLanguage.ALL)
+        val doujinSort = runCatching {
+            DoujinSort.valueOf(prefs[Keys.DOUJIN_SORT] ?: DoujinSort.POPULAR.name)
+        }.getOrDefault(DoujinSort.POPULAR)
         val readingMode = runCatching {
             ReadingMode.valueOf(prefs[Keys.READING_MODE] ?: ReadingMode.WEBTOON.name)
         }.getOrDefault(ReadingMode.WEBTOON)
@@ -169,6 +177,7 @@ class SettingsRepository(private val context: Context) {
             savedSubreddits = savedSubreddits,
             activeDoujinSource = activeDoujinSource,
             doujinLanguage = doujinLanguage,
+            doujinSort = doujinSort,
             readingMode = readingMode,
             blacklist = blacklist,
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
@@ -191,6 +200,7 @@ class SettingsRepository(private val context: Context) {
             defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0,
             gridVideoPreview = prefs[Keys.GRID_VIDEO_PREVIEW] ?: false,
             gridVideoPreviewWifiOnly = prefs[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] ?: true,
+            useDohDns = prefs[Keys.USE_DOH_DNS] ?: true,
             searchPresets = searchPresets
         )
     }
@@ -252,6 +262,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDoujinLanguage(language: DoujinLanguage) {
         context.dataStore.edit { it[Keys.DOUJIN_LANGUAGE] = language.name }
+    }
+
+    suspend fun setDoujinSort(sort: DoujinSort) {
+        context.dataStore.edit { it[Keys.DOUJIN_SORT] = sort.name }
     }
 
     suspend fun setReadingMode(mode: ReadingMode) {
@@ -368,6 +382,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setGridVideoPreviewWifiOnly(enabled: Boolean) {
         context.dataStore.edit { it[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setUseDohDns(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_DOH_DNS] = enabled }
     }
 
     suspend fun addSearchPreset(preset: SearchPreset) {

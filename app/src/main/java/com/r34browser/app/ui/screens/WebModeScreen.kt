@@ -52,8 +52,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.prefs.SettingsRepository
 
+private const val API_LOGIN_URL = "https://rule34.xxx/index.php?page=account&s=login"
 private const val API_OPTIONS_URL = "https://rule34.xxx/index.php?page=account&s=options"
 private const val HOME_URL = "https://rule34.xxx/index.php?page=post&s=list"
+
+private fun isLoggedInToRule34(): Boolean {
+    val cookies = runCatching { CookieManager.getInstance().getCookie("https://rule34.xxx/") }.getOrNull().orEmpty()
+    return cookies.contains("user_id=") && !cookies.contains("user_id=;")
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -67,7 +73,7 @@ fun WebModeScreen(
 ) {
     val startUrl = when {
         !initialUrl.isNullOrBlank() -> initialUrl
-        apiHelperMode -> API_OPTIONS_URL
+        apiHelperMode -> if (isLoggedInToRule34()) API_OPTIONS_URL else API_LOGIN_URL
         else -> HOME_URL
     }
     var currentUrl by remember { mutableStateOf(startUrl) }
@@ -80,7 +86,7 @@ fun WebModeScreen(
         }
     }
 
-    fun scanPageForApiCredentials() {
+    fun scanPageForApiCredentials(autoTriggered: Boolean = false) {
         val wv = webViewRef ?: return
         val js = """
             (function() {
@@ -97,8 +103,16 @@ fun WebModeScreen(
             val parsed = SettingsRepository.parseCredentialsString(unescaped)
             if (parsed != null) {
                 onCredentialsDetected(parsed.first, parsed.second)
-            } else {
-                onMessage("API key not detected on this page. Sign in, then scroll to the bottom of Account → Options.")
+            } else if (!autoTriggered) {
+                if (!isLoggedInToRule34()) {
+                    onMessage("You must sign in first! Tap \"1. Login\" to sign in, then \"2. Options\".")
+                } else {
+                    onMessage("No key generated yet: scroll to bottom of Options → API Access Credentials → Generate New Key & Save, then tap Detect.")
+                }
+            } else if (isLoggedInToRule34()) {
+                // Logged in on Options page, key not generated yet — scroll directly to bottom where API Access Credentials lives!
+                wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight);", null)
+                onMessage("Scroll bottom → API Access Credentials → check 'Generate New Key' & Save, then tap Detect.")
             }
         }
     }
@@ -169,34 +183,48 @@ fun WebModeScreen(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Sign in, then open Options (bottom: API Access Credentials) and tap Detect.",
+                        text = "Step 1: Sign in to your free rule34.xxx account (API key only appears when logged in). Step 2: Open Options → bottom (API Access Credentials) → Generate Key & Save. Step 3: Tap Detect.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    OutlinedButton(
-                        onClick = { webViewRef?.loadUrl(API_OPTIONS_URL) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Options", fontSize = 11.sp)
-                    }
-                    Button(
-                        onClick = { scanPageForApiCredentials() },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Detect", fontSize = 11.sp)
+                        OutlinedButton(
+                            onClick = { webViewRef?.loadUrl(API_LOGIN_URL) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("1. Login", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { webViewRef?.loadUrl(API_OPTIONS_URL) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("2. Options", fontSize = 11.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { scanPageForApiCredentials(autoTriggered = false) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("3. Detect", fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -311,7 +339,12 @@ fun WebModeScreen(
                                             view?.loadUrl(API_OPTIONS_URL)
                                         }
                                         loadedUrl.contains("s=options") -> {
-                                            scanPageForApiCredentials()
+                                            if (!isLoggedInToRule34()) {
+                                                onMessage("Please sign in first — API Access Credentials only appear when logged in.")
+                                                view?.loadUrl(API_LOGIN_URL)
+                                            } else {
+                                                scanPageForApiCredentials(autoTriggered = true)
+                                            }
                                         }
                                     }
                                 }
