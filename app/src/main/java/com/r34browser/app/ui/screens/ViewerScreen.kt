@@ -181,16 +181,16 @@ fun ViewerScreen(
     viewerContext: ViewerContext,
     settings: AppSettings,
     okHttpClient: OkHttpClient,
-    favoriteIds: Set<Long>,
-    downloadingIds: Set<Long>,
-    downloadedIds: Set<Long>,
+    favoriteIds: Set<String>,
+    downloadingIds: Set<String>,
+    downloadedIds: Set<String>,
     collections: List<CollectionEntity>,
     commentsMap: Map<Long, List<PostComment>>,
     notesMap: Map<Long, List<PostNote>>,
     tagCategoryCache: Map<String, TagCategory>,
     loadingCommentsPostId: Long?,
     volumeKeyEvents: Flow<Int>,
-    observeCollectionIdsForPost: (Long) -> Flow<Set<Long>>,
+    observeCollectionIdsForPost: (String) -> Flow<Set<Long>>,
     onPageChanged: (Post) -> Unit,
     onRequestMorePosts: () -> Unit,
     onToggleFavorite: (Post) -> Unit,
@@ -660,9 +660,9 @@ fun ViewerScreen(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            val isFav = favoriteIds.contains(currentPost.id)
-            val isDownloading = downloadingIds.contains(currentPost.id)
-            val isDownloaded = downloadedIds.contains(currentPost.id)
+            val isFav = favoriteIds.contains(currentPost.postKey)
+            val isDownloading = downloadingIds.contains(currentPost.postKey)
+            val isDownloaded = downloadedIds.contains(currentPost.postKey)
 
             Row(
                 modifier = Modifier
@@ -751,8 +751,8 @@ fun ViewerScreen(
 
     // Collection assignment dialog
     if (showCollectionDialog && !currentPost.isLocalFile) {
-        val postCollectionIds by remember(currentPost.id) {
-            observeCollectionIdsForPost(currentPost.id)
+        val postCollectionIds by remember(currentPost.postKey) {
+            observeCollectionIdsForPost(currentPost.postKey)
         }.collectAsState(initial = emptySet())
         var newColName by remember { mutableStateOf("") }
 

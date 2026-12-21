@@ -5,6 +5,7 @@ import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.model.TagCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -96,6 +97,8 @@ class KemonoApiClient(
 
                     return@withContext if (sortMode == SortMode.RANDOM) parsed.shuffled() else parsed
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
             }

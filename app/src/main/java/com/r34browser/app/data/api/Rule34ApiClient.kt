@@ -11,6 +11,7 @@ import com.r34browser.app.data.model.PostNote
 import com.r34browser.app.data.model.TagCategory
 import com.r34browser.app.data.model.TagSuggestion
 import com.r34browser.app.data.model.toDomain
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -352,9 +353,13 @@ class Rule34ApiClient(
         if (code !in 200..299) {
             throw IOException("Danbooru HTTP $code")
         }
-        if (!body.startsWith("[")) return@withContext emptyList()
+        parseDanbooruPostsJson(body)
+    }
+
+    internal fun parseDanbooruPostsJson(body: String): List<Post> {
+        if (!body.startsWith("[")) return emptyList()
         val arr = json.parseToJsonElement(body).jsonArray
-        arr.mapNotNull { el ->
+        return arr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val fileUrl = obj["file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val largeUrl = obj["large_file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -683,6 +688,8 @@ class Rule34ApiClient(
                         if (parsed.isNotEmpty()) return@withContext parsed
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -716,6 +723,8 @@ class Rule34ApiClient(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -763,6 +772,8 @@ class Rule34ApiClient(
                 val text = obj["body"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (text.isBlank()) null else PostComment(id, postId, creator, createdAt, text)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
@@ -797,6 +808,8 @@ class Rule34ApiClient(
         return try {
             val posts = fetchPosts(tags = "", page = 0, limit = 5, userId = userId, apiKey = apiKey)
             Result.success(posts.size)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -851,6 +864,8 @@ class Rule34ApiClient(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }

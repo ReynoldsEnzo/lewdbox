@@ -73,6 +73,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
@@ -152,12 +153,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val okHttpClient = app.okHttpClient
 
-    val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
+    // Single source of truth for cold-start lock: null until DataStore emits real persisted settings
+    val settingsState: StateFlow<AppSettings?> = settingsRepo.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val settings: StateFlow<AppSettings> = settingsState
+        .map { it ?: AppSettings() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
-    private val _isSettingsLoaded = MutableStateFlow(false)
-    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
-    private var hasBootstrappedSession = false
+    private var bootstrappedForDecoy: Boolean? = null
 
     private val _exploreState = MutableStateFlow(ExploreUiState())
     val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
@@ -201,8 +205,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tagCategoryCache = MutableStateFlow<Map<String, TagCategory>>(emptyMap())
     val tagCategoryCache: StateFlow<Map<String, TagCategory>> = _tagCategoryCache.asStateFlow()
 
-    private val _downloadingPostIds = MutableStateFlow<Set<Long>>(emptySet())
-    val downloadingPostIds: StateFlow<Set<Long>> = _downloadingPostIds.asStateFlow()
+    private val _downloadingPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingPostIds: StateFlow<Set<String>> = _downloadingPostIds.asStateFlow()
 
     private val _activeDownloadTasks = MutableStateFlow<Map<String, DownloadTaskProgress>>(emptyMap())
     val activeDownloadTasks: StateFlow<List<DownloadTaskProgress>> = _activeDownloadTasks
@@ -229,7 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.map { it.toPost() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val favoriteIds: StateFlow<Set<Long>> = dao.observeFavoriteIds()
+    val favoriteIds: StateFlow<Set<String>> = dao.observeFavoriteKeys()
         .map { it.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
@@ -249,7 +253,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val downloadedMedia: StateFlow<List<DownloadedMediaEntity>> = dao.observeDownloadedMedia()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val downloadedPostIds: StateFlow<Set<Long>> = dao.observeDownloadedMediaIds()
+    val downloadedPostIds: StateFlow<Set<String>> = dao.observeDownloadedMediaKeys()
         .map { it.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
@@ -295,12 +299,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var autocompleteJob: Job? = null
     private var fetchJob: Job? = null
+    private var sourceSwitchJob: Job? = null
     private var doujinFetchJob: Job? = null
     private var reelsFetchJob: Job? = null
 
-    // Independent search query memory per source (and per subreddit / cross-search / manga source)
-    private val perSourceQueryTags = mutableMapOf<String, List<String>>()
-    private val perDoujinSourceQuery = mutableMapOf<DoujinSource, String>()
+    // Thread-safe independent search query memory per source (and per subreddit / cross-search / manga source)
+    private val perSourceQueryTags = ConcurrentHashMap<String, List<String>>()
+    private val perDoujinSourceQuery = ConcurrentHashMap<DoujinSource, String>()
 
     private fun searchScopeKey(
         isCrossSearch: Boolean = _exploreState.value.isCrossSearch,
@@ -316,7 +321,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val initial = settingsRepo.settingsFlow.first()
             DohDns.enabled = initial.useDohDns
-            _isSettingsLoaded.value = true
             // Only fetch network feeds & check updates immediately when no vault lock is configured.
             // When locked, wait until MainActivity confirms unlock via onVaultUnlocked().
             if (!initial.hasAnyLock) {
@@ -331,15 +335,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onVaultUnlocked(isDecoy: Boolean) {
+        val prevDecoy = bootstrappedForDecoy
         setDecoySafeMode(isDecoy)
-        if (!hasBootstrappedSession) {
+        if (prevDecoy == null || prevDecoy != isDecoy) {
             bootstrapSession(isDecoy = isDecoy)
         }
     }
 
     private fun bootstrapSession(isDecoy: Boolean) {
-        if (hasBootstrappedSession) return
-        hasBootstrappedSession = true
+        bootstrappedForDecoy = isDecoy
         viewModelScope.launch {
             if (!isDecoy) {
                 loadPosts(reset = true)
@@ -734,14 +738,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (settings.value.activeBooru == source && !_exploreState.value.isCrossSearch) return
-        viewModelScope.launch {
+        sourceSwitchJob?.cancel()
+        sourceSwitchJob = viewModelScope.launch {
             val prevSettings = settingsRepo.settingsFlow.first()
             val outgoingKey = searchScopeKey(
                 isCrossSearch = _exploreState.value.isCrossSearch,
                 booru = prevSettings.activeBooru,
                 subreddit = prevSettings.activeSubreddit
             )
-            perSourceQueryTags[outgoingKey] = _exploreState.value.queryTags
+            if (!_isDecoySafeMode.value) {
+                perSourceQueryTags[outgoingKey] = _exploreState.value.queryTags
+            }
 
             settingsRepo.setActiveBooru(source)
             val incomingKey = searchScopeKey(
@@ -749,7 +756,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 booru = source,
                 subreddit = prevSettings.activeSubreddit
             )
-            val restoredTags = perSourceQueryTags[incomingKey].orEmpty()
+            val restoredTags = if (_isDecoySafeMode.value) emptyList() else perSourceQueryTags[incomingKey].orEmpty()
             _exploreState.update {
                 it.copy(isCrossSearch = false, posts = emptyList(), queryTags = restoredTags, endReached = false)
             }
@@ -995,6 +1002,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDecoySafeMode(enabled: Boolean) {
         _isDecoySafeMode.value = enabled
         if (enabled) {
+            // Purge in-memory search caches so private tags never leak when switching sources in Decoy mode
+            perSourceQueryTags.clear()
+            perDoujinSourceQuery.clear()
+            _doujinState.update { it.copy(query = "", items = emptyList(), endReached = false) }
             viewModelScope.launch {
                 val active = settingsRepo.settingsFlow.first().activeBooru
                 if (active in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)) {
@@ -1430,9 +1441,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFavorite(post: Post) {
         if (post.isLocalFile || _isDecoySafeMode.value) return
         viewModelScope.launch {
-            val isFav = favoriteIds.value.contains(post.id)
+            val isFav = favoriteIds.value.contains(post.postKey)
             if (isFav) {
-                dao.deleteFavorite(post.id)
+                dao.deleteFavorite(post.postKey)
                 _snackbarEvents.tryEmit("Removed from favorites")
             } else {
                 dao.upsertFavorite(post.toFavoriteEntity())
@@ -1456,7 +1467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val valid = posts.filterNot { it.isLocalFile }
             valid.forEach { post ->
                 dao.upsertFavorite(post.toFavoriteEntity())
-                dao.addPostToCollection(CollectionPostCrossRef(collectionId = collectionId, postId = post.id))
+                dao.addPostToCollection(CollectionPostCrossRef(collectionId = collectionId, postKey = post.postKey))
             }
             _snackbarEvents.tryEmit("Added ${valid.size} post(s) to \"$collectionName\"")
         }
@@ -1477,9 +1488,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadPost(post: Post) {
-        if (_isDecoySafeMode.value || post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
+        if (_isDecoySafeMode.value || post.isLocalFile || _downloadingPostIds.value.contains(post.postKey)) return
         viewModelScope.launch {
-            _downloadingPostIds.update { it + post.id }
+            _downloadingPostIds.update { it + post.postKey }
             try {
                 val result = downloader.downloadPost(post, settings.value.hideFromGallery)
                 result.onSuccess { outcome ->
@@ -1489,14 +1500,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarEvents.tryEmit("Download error: ${err.message}")
                 }
             } finally {
-                _downloadingPostIds.update { it - post.id }
+                _downloadingPostIds.update { it - post.postKey }
             }
         }
     }
 
     fun downloadMultiplePosts(posts: List<Post>) {
         if (_isDecoySafeMode.value) return
-        val targets = posts.filterNot { it.isLocalFile || _downloadingPostIds.value.contains(it.id) }
+        val targets = posts.filterNot { it.isLocalFile || _downloadingPostIds.value.contains(it.postKey) }
         if (targets.isEmpty()) return
         val batchKey = "batch_${System.currentTimeMillis()}"
         viewModelScope.launch {
@@ -1513,7 +1524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targets.map { post ->
                         async {
                             sem.withPermit {
-                                _downloadingPostIds.update { it + post.id }
+                                _downloadingPostIds.update { it + post.postKey }
                                 try {
                                     val res = downloader.downloadPost(post, hideFromGallery)
                                     res.onSuccess { outcome ->
@@ -1521,7 +1532,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         okCount.incrementAndGet()
                                     }
                                 } finally {
-                                    _downloadingPostIds.update { it - post.id }
+                                    _downloadingPostIds.update { it - post.postKey }
                                 }
                                 val done = completedCount.incrementAndGet()
                                 _activeDownloadTasks.update {
@@ -1541,10 +1552,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncExistingDownloads() {
         if (_isDecoySafeMode.value) return
         viewModelScope.launch {
-            val existingIds = dao.observeDownloadedMediaIds().first().toHashSet()
+            val existingKeys = dao.observeDownloadedMediaKeys().first().toHashSet()
             val discovered = downloader.discoverExistingDownloads()
             discovered.forEach { entity ->
-                if (!existingIds.contains(entity.id)) {
+                if (!existingKeys.contains(entity.postKey)) {
                     dao.upsertDownloadedMedia(entity)
                 }
             }
@@ -1554,15 +1565,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDownloadedPost(post: Post) {
         if (_isDecoySafeMode.value) return
         viewModelScope.launch {
-            val entity = dao.getDownloadedMediaById(post.id)
+            val entity = dao.getDownloadedMediaByKey(post.postKey)
             if (entity != null) {
                 downloader.deleteDownloadedMedia(entity)
-                dao.deleteDownloadedMedia(post.id)
+                dao.deleteDownloadedMedia(post.postKey)
                 _snackbarEvents.tryEmit("File deleted")
             } else if (post.isLocalFile) {
                 val f = File(post.source.removePrefix("file://"))
                 if (f.exists()) f.delete()
-                dao.deleteDownloadedMedia(post.id)
+                dao.deleteDownloadedMedia(post.postKey)
                 _snackbarEvents.tryEmit("File deleted")
             }
         }
@@ -1589,17 +1600,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun observePostsInCollection(collectionId: Long): Flow<List<Post>> =
         dao.observePostsInCollection(collectionId).map { list -> list.map { it.toPost() } }
 
-    fun observeCollectionIdsForPost(postId: Long): Flow<Set<Long>> =
-        dao.observeCollectionIdsForPost(postId).map { it.toSet() }
+    fun observeCollectionIdsForPost(postKey: String): Flow<Set<Long>> =
+        dao.observeCollectionIdsForPost(postKey).map { it.toSet() }
 
     fun togglePostInCollection(post: Post, collectionId: Long, currentlyIn: Boolean) {
         if (post.isLocalFile || _isDecoySafeMode.value) return
         viewModelScope.launch {
             if (currentlyIn) {
-                dao.removePostFromCollection(collectionId, post.id)
+                dao.removePostFromCollection(collectionId, post.postKey)
             } else {
                 dao.upsertFavorite(post.toFavoriteEntity())
-                dao.addPostToCollection(CollectionPostCrossRef(collectionId = collectionId, postId = post.id))
+                dao.addPostToCollection(CollectionPostCrossRef(collectionId = collectionId, postKey = post.postKey))
             }
         }
     }
@@ -1817,7 +1828,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var freed = 0L
             largest.forEach { item ->
                 downloader.deleteDownloadedMedia(item)
-                dao.deleteDownloadedMedia(item.id)
+                dao.deleteDownloadedMedia(item.postKey)
                 freed += item.fileSizeBytes.coerceAtLeast(0L)
             }
             _snackbarEvents.tryEmit("Deleted ${largest.size} largest file(s) (${freed / (1024 * 1024)} MB freed)")
@@ -1835,7 +1846,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             oldItems.forEach { item ->
                 downloader.deleteDownloadedMedia(item)
-                dao.deleteDownloadedMedia(item.id)
+                dao.deleteDownloadedMedia(item.postKey)
             }
             _snackbarEvents.tryEmit("Cleaned up ${oldItems.size} file(s) older than $olderThanDays days")
         }

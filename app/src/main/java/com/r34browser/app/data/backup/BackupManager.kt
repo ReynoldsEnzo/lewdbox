@@ -38,7 +38,8 @@ data class BackupFavorite(
 @Serializable
 data class BackupCollection(
     val name: String,
-    val postIds: List<Long>
+    val postIds: List<Long> = emptyList(),
+    val postKeys: List<String> = emptyList()
 )
 
 @Serializable
@@ -80,7 +81,7 @@ data class BackupFollowedCreator(
 
 @Serializable
 data class AppBackupPayload(
-    val version: Int = 2,
+    val version: Int = 3,
     val exportedAt: Long = System.currentTimeMillis(),
     val favorites: List<BackupFavorite> = emptyList(),
     val collections: List<BackupCollection> = emptyList(),
@@ -113,8 +114,9 @@ class BackupManager(
             val dp = dao.getAllDoujinProgress()
             val fc = dao.getAllFollowedCreators()
             val bCols = cols.map { col ->
-                val postIds = dao.getPostIdsInCollection(col.id)
-                BackupCollection(name = col.name, postIds = postIds)
+                val postKeys = dao.getPostKeysInCollection(col.id)
+                val postIds = postKeys.mapNotNull { it.substringAfter(':').toLongOrNull() }
+                BackupCollection(name = col.name, postIds = postIds, postKeys = postKeys)
             }
             BackupDbSnapshot(f, bCols, s, df, dp, fc)
         }
@@ -183,9 +185,14 @@ class BackupManager(
 
         // Atomic Room transaction using direct suspend DAO queries so partial failures never corrupt local data
         database.withTransaction {
+            val importedIdToKey = mutableMapOf<Long, String>()
             payload.favorites.forEach { fav ->
+                val srcName = BooruSource.fromName(fav.booruSource).name
+                val postKey = "$srcName:${fav.id}"
+                importedIdToKey[fav.id] = postKey
                 dao.upsertFavorite(
                     FavoritePostEntity(
+                        postKey = postKey,
                         id = fav.id,
                         previewUrl = fav.previewUrl,
                         sampleUrl = fav.sampleUrl,
@@ -198,7 +205,7 @@ class BackupManager(
                         tags = fav.tags,
                         source = fav.source,
                         savedAt = if (fav.savedAt > 0L) fav.savedAt else System.currentTimeMillis(),
-                        booruSource = BooruSource.fromName(fav.booruSource).name
+                        booruSource = srcName
                     )
                 )
             }
@@ -206,7 +213,8 @@ class BackupManager(
             val collectionIdByName = dao.getAllCollections()
                 .associate { it.name.lowercase() to it.id }
                 .toMutableMap()
-            val favIdSet = dao.getAllFavoriteIds().toSet()
+            val favKeySet = dao.getAllFavoriteKeys().toSet()
+            val existingIdToKey = dao.getAllFavorites().associate { it.id to it.postKey }
 
             payload.collections.forEach { bCol ->
                 val cleanName = bCol.name.trim()
@@ -215,9 +223,15 @@ class BackupManager(
                     ?: dao.insertCollection(CollectionEntity(name = cleanName)).also { newId ->
                         collectionIdByName[cleanName.lowercase()] = newId
                     }
-                bCol.postIds.distinct().forEach { postId ->
-                    if (favIdSet.contains(postId)) {
-                        dao.addPostToCollection(CollectionPostCrossRef(collectionId = colId, postId = postId))
+                val resolvedKeys = if (bCol.postKeys.isNotEmpty()) {
+                    bCol.postKeys
+                } else {
+                    // Backward compatibility with v1/v2 backups that only stored numeric postIds
+                    bCol.postIds.mapNotNull { pid -> importedIdToKey[pid] ?: existingIdToKey[pid] }
+                }
+                resolvedKeys.distinct().forEach { postKey ->
+                    if (favKeySet.contains(postKey)) {
+                        dao.addPostToCollection(CollectionPostCrossRef(collectionId = colId, postKey = postKey))
                     }
                 }
             }

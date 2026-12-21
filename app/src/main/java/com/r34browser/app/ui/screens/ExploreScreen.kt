@@ -150,9 +150,9 @@ fun ExploreScreen(
     savedSearches: List<SavedSearchEntity>,
     followedCreators: List<FollowedCreatorEntity>,
     collections: List<CollectionEntity>,
-    favoriteIds: Set<Long>,
-    downloadingIds: Set<Long>,
-    downloadedIds: Set<Long>,
+    favoriteIds: Set<String>,
+    downloadingIds: Set<String>,
+    downloadedIds: Set<String>,
     scrollToTopTrigger: Int,
     onSelectBooru: (BooruSource) -> Unit,
     onToggleCrossSearch: () -> Unit,
@@ -192,7 +192,7 @@ fun ExploreScreen(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var newSubInput by remember { mutableStateOf("") }
     var newPresetLabel by remember { mutableStateOf("") }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
     val visiblePosts = state.visiblePosts
@@ -216,7 +216,7 @@ fun ExploreScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
-                                        val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
+                                        val chosen = visiblePosts.filter { selectedIds.contains(it.postKey) }
                                         onBatchAddToCollection(chosen, col.id, col.name)
                                         selectedIds = emptySet()
                                         showBatchCollectionDialog = false
@@ -386,7 +386,7 @@ fun ExploreScreen(
                             selectedIds = if (selectedIds.size == visiblePosts.size) {
                                 emptySet()
                             } else {
-                                visiblePosts.map { it.id }.toSet()
+                                visiblePosts.map { it.postKey }.toSet()
                             }
                         }
                     ) {
@@ -402,7 +402,7 @@ fun ExploreScreen(
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
+                            val chosen = visiblePosts.filter { selectedIds.contains(it.postKey) }
                             onBatchFavorite(chosen)
                             selectedIds = emptySet()
                         }
@@ -412,7 +412,7 @@ fun ExploreScreen(
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val chosen = visiblePosts.filter { selectedIds.contains(it.id) }
+                            val chosen = visiblePosts.filter { selectedIds.contains(it.postKey) }
                             onBatchDownload(chosen)
                             selectedIds = emptySet()
                         }
@@ -917,10 +917,10 @@ fun ExploreScreen(
                         onPostClick = { idx ->
                             val clickedPost = visiblePosts[idx]
                             if (isSelectionMode) {
-                                selectedIds = if (selectedIds.contains(clickedPost.id)) {
-                                    selectedIds - clickedPost.id
+                                selectedIds = if (selectedIds.contains(clickedPost.postKey)) {
+                                    selectedIds - clickedPost.postKey
                                 } else {
-                                    selectedIds + clickedPost.id
+                                    selectedIds + clickedPost.postKey
                                 }
                             } else {
                                 onPostClick(idx)
@@ -928,10 +928,10 @@ fun ExploreScreen(
                         },
                         onPostLongClick = { post ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selectedIds = if (selectedIds.contains(post.id)) {
-                                selectedIds - post.id
+                            selectedIds = if (selectedIds.contains(post.postKey)) {
+                                selectedIds - post.postKey
                             } else {
-                                selectedIds + post.id
+                                selectedIds + post.postKey
                             }
                         },
                         onLoadMore = onLoadMore
@@ -1009,9 +1009,9 @@ private fun rememberIsOnWifi(context: Context): Boolean {
 fun PostsStaggeredGrid(
     posts: List<Post>,
     columns: Int,
-    favoriteIds: Set<Long>,
-    downloadedIds: Set<Long> = emptySet(),
-    selectedIds: Set<Long> = emptySet(),
+    favoriteIds: Set<String>,
+    downloadedIds: Set<String> = emptySet(),
+    selectedIds: Set<String> = emptySet(),
     showSourceBadge: Boolean = false,
     enableVideoPreview: Boolean = false,
     videoPreviewWifiOnly: Boolean = true,
@@ -1143,9 +1143,9 @@ fun PostsStaggeredGrid(
             itemsIndexed(posts, key = { _, post -> "${post.booruSource.name}_${post.id}_${post.isLocalFile}" }) { index, post ->
                 PostGridCard(
                     post = post,
-                    isFavorite = favoriteIds.contains(post.id),
-                    isDownloaded = !post.isLocalFile && downloadedIds.contains(post.id),
-                    isSelected = selectedIds.contains(post.id),
+                    isFavorite = favoriteIds.contains(post.postKey),
+                    isDownloaded = !post.isLocalFile && downloadedIds.contains(post.postKey),
+                    isSelected = selectedIds.contains(post.postKey),
                     showSourceBadge = showSourceBadge,
                     previewPlayer = if (activePreviewPostId == post.id) previewPlayer else null,
                     onClick = { onPostClick(index) },
@@ -1387,9 +1387,9 @@ fun PostGridCard(
 private fun PostsVerticalFeed(
     posts: List<Post>,
     dataSaver: Boolean,
-    favoriteIds: Set<Long>,
-    downloadingIds: Set<Long>,
-    downloadedIds: Set<Long>,
+    favoriteIds: Set<String>,
+    downloadingIds: Set<String>,
+    downloadedIds: Set<String>,
     isLoadingMore: Boolean,
     endReached: Boolean,
     scrollToTopTrigger: Int,
@@ -1430,10 +1430,10 @@ private fun PostsVerticalFeed(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(posts, key = { _, p -> p.id }) { index, post ->
-                val isFav = favoriteIds.contains(post.id)
-                val isDownloading = downloadingIds.contains(post.id)
-                val isDownloaded = downloadedIds.contains(post.id)
+            itemsIndexed(posts, key = { _, p -> "${p.booruSource.name}_${p.id}_${p.isLocalFile}" }) { index, post ->
+                val isFav = favoriteIds.contains(post.postKey)
+                val isDownloading = downloadingIds.contains(post.postKey)
+                val isDownloaded = downloadedIds.contains(post.postKey)
                 val imgUrl = when {
                     post.mediaType == MediaType.VIDEO -> post.bestPreviewUrl
                     post.mediaType == MediaType.GIF -> post.fileUrl

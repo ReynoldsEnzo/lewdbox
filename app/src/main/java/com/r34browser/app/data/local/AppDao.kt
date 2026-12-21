@@ -13,15 +13,15 @@ interface AppDao {
     @Query("SELECT * FROM favorite_posts ORDER BY savedAt DESC")
     fun observeFavorites(): Flow<List<FavoritePostEntity>>
 
-    @Query("SELECT id FROM favorite_posts")
-    fun observeFavoriteIds(): Flow<List<Long>>
+    @Query("SELECT postKey FROM favorite_posts")
+    fun observeFavoriteKeys(): Flow<List<String>>
 
     // Use @Upsert (INSERT or UPDATE) instead of REPLACE so ON DELETE CASCADE on collection_posts is NEVER triggered!
     @Upsert
     suspend fun upsertFavorite(post: FavoritePostEntity)
 
-    @Query("DELETE FROM favorite_posts WHERE id = :postId")
-    suspend fun deleteFavorite(postId: Long)
+    @Query("DELETE FROM favorite_posts WHERE postKey = :postKey")
+    suspend fun deleteFavorite(postKey: String)
 
     // Collections
     @Query("SELECT * FROM collections ORDER BY createdAt DESC")
@@ -36,21 +36,21 @@ interface AppDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addPostToCollection(ref: CollectionPostCrossRef)
 
-    @Query("DELETE FROM collection_posts WHERE collectionId = :collectionId AND postId = :postId")
-    suspend fun removePostFromCollection(collectionId: Long, postId: Long)
+    @Query("DELETE FROM collection_posts WHERE collectionId = :collectionId AND postKey = :postKey")
+    suspend fun removePostFromCollection(collectionId: Long, postKey: String)
 
     @Query(
         """
         SELECT fp.* FROM favorite_posts fp
-        INNER JOIN collection_posts cp ON fp.id = cp.postId
+        INNER JOIN collection_posts cp ON fp.postKey = cp.postKey
         WHERE cp.collectionId = :collectionId
         ORDER BY cp.addedAt DESC
         """
     )
     fun observePostsInCollection(collectionId: Long): Flow<List<FavoritePostEntity>>
 
-    @Query("SELECT collectionId FROM collection_posts WHERE postId = :postId")
-    fun observeCollectionIdsForPost(postId: Long): Flow<List<Long>>
+    @Query("SELECT collectionId FROM collection_posts WHERE postKey = :postKey")
+    fun observeCollectionIdsForPost(postKey: String): Flow<List<Long>>
 
     // Saved searches
     @Query("SELECT * FROM saved_searches ORDER BY createdAt DESC")
@@ -89,17 +89,17 @@ interface AppDao {
     @Query("SELECT * FROM downloaded_media ORDER BY downloadedAt DESC")
     fun observeDownloadedMedia(): Flow<List<DownloadedMediaEntity>>
 
-    @Query("SELECT id FROM downloaded_media")
-    fun observeDownloadedMediaIds(): Flow<List<Long>>
+    @Query("SELECT postKey FROM downloaded_media")
+    fun observeDownloadedMediaKeys(): Flow<List<String>>
 
     @Upsert
     suspend fun upsertDownloadedMedia(item: DownloadedMediaEntity)
 
-    @Query("DELETE FROM downloaded_media WHERE id = :id")
-    suspend fun deleteDownloadedMedia(id: Long)
+    @Query("DELETE FROM downloaded_media WHERE postKey = :postKey")
+    suspend fun deleteDownloadedMedia(postKey: String)
 
-    @Query("SELECT * FROM downloaded_media WHERE id = :id LIMIT 1")
-    suspend fun getDownloadedMediaById(id: Long): DownloadedMediaEntity?
+    @Query("SELECT * FROM downloaded_media WHERE postKey = :postKey LIMIT 1")
+    suspend fun getDownloadedMediaByKey(postKey: String): DownloadedMediaEntity?
 
     // Doujin Favorites
     @Query("SELECT * FROM doujin_favorites ORDER BY savedAt DESC")
@@ -151,14 +151,14 @@ interface AppDao {
     @Query("SELECT * FROM favorite_posts ORDER BY savedAt DESC")
     suspend fun getAllFavorites(): List<FavoritePostEntity>
 
-    @Query("SELECT id FROM favorite_posts")
-    suspend fun getAllFavoriteIds(): List<Long>
+    @Query("SELECT postKey FROM favorite_posts")
+    suspend fun getAllFavoriteKeys(): List<String>
 
     @Query("SELECT * FROM collections ORDER BY createdAt DESC")
     suspend fun getAllCollections(): List<CollectionEntity>
 
-    @Query("SELECT postId FROM collection_posts WHERE collectionId = :collectionId ORDER BY addedAt DESC")
-    suspend fun getPostIdsInCollection(collectionId: Long): List<Long>
+    @Query("SELECT postKey FROM collection_posts WHERE collectionId = :collectionId ORDER BY addedAt DESC")
+    suspend fun getPostKeysInCollection(collectionId: Long): List<String>
 
     @Query("SELECT * FROM saved_searches ORDER BY createdAt DESC")
     suspend fun getAllSavedSearches(): List<SavedSearchEntity>

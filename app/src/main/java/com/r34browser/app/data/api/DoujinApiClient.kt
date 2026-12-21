@@ -52,7 +52,7 @@ class DoujinApiClient(
         webViewBridge.resetOrigin()
     }
 
-    private data class HitomiGgState(
+    internal data class HitomiGgState(
         val bPrefix: String,
         val defaultO: Int,
         val altO: Int,

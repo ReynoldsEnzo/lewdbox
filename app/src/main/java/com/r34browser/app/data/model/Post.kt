@@ -261,6 +261,10 @@ data class Post(
 
     val rawTags: String
         get() = tags.joinToString(" ")
+
+    /** Globally unique composite key across all 11 sources (prevents numeric ID collisions). */
+    val postKey: String
+        get() = "${booruSource.name}:$id"
 }
 
 fun ApiPostDto.toDomain(booruSource: BooruSource = BooruSource.RULE34): Post {

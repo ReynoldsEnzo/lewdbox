@@ -138,39 +138,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         setContent {
-            val settings by viewModel.settings.collectAsStateWithLifecycle()
-            val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
+            val loadedSettings by viewModel.settingsState.collectAsStateWithLifecycle()
+            val themeSettings = loadedSettings ?: com.r34browser.app.data.prefs.AppSettings()
             R34BrowserTheme(
-                accentTheme = settings.accentTheme,
-                pureAmoledBlack = settings.pureAmoledBlack
+                accentTheme = themeSettings.accentTheme,
+                pureAmoledBlack = themeSettings.pureAmoledBlack
             ) {
-                LaunchedEffect(isSettingsLoaded, settings.privacyScreen) {
-                    if (!isSettingsLoaded) return@LaunchedEffect
-                    if (settings.privacyScreen) {
-                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    } else {
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
-                }
-
-                LaunchedEffect(isSettingsLoaded, settings.panicShakeEnabled) {
-                    if (!isSettingsLoaded) return@LaunchedEffect
-                    updateAccelerometerRegistration(settings.panicShakeEnabled)
-                }
-
-                LaunchedEffect(isSettingsLoaded, settings.hasAnyLock, settings.biometricLock) {
-                    if (!isSettingsLoaded) return@LaunchedEffect
-                    if (!settings.hasAnyLock) {
-                        isUnlocked = true
-                        viewModel.onVaultUnlocked(isDecoy = false)
-                    } else if (!isUnlocked && settings.biometricLock && settings.customPin.isBlank() && !hasPromptedBiometric) {
-                        hasPromptedBiometric = true
-                        triggerBiometricAuth()
-                    }
-                }
-
-                if (!isSettingsLoaded) {
-                    // Neutral cold-start splash until DataStore emits real lock configuration
+                if (loadedSettings == null) {
+                    // Single-source-of-truth cold-start splash: impossible to race with DataStore emission
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -183,7 +158,33 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                } else if (settings.hasAnyLock && !isUnlocked) {
+                    return@R34BrowserTheme
+                }
+
+                val settings = loadedSettings!!
+                LaunchedEffect(settings.privacyScreen) {
+                    if (settings.privacyScreen) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+
+                LaunchedEffect(settings.panicShakeEnabled) {
+                    updateAccelerometerRegistration(settings.panicShakeEnabled)
+                }
+
+                LaunchedEffect(settings.hasAnyLock, settings.biometricLock) {
+                    if (!settings.hasAnyLock) {
+                        isUnlocked = true
+                        viewModel.onVaultUnlocked(isDecoy = false)
+                    } else if (!isUnlocked && settings.biometricLock && settings.customPin.isBlank() && !hasPromptedBiometric) {
+                        hasPromptedBiometric = true
+                        triggerBiometricAuth()
+                    }
+                }
+
+                if (settings.hasAnyLock && !isUnlocked) {
                     VaultLockGate(
                         hasPin = settings.customPin.isNotBlank(),
                         hasBiometric = settings.biometricLock,
@@ -979,6 +980,8 @@ private fun R34BrowserRoot(
                     onSetVolumeButtonNav = { viewModel.setVolumeButtonNav(it) },
                     onSetPanicShake = { viewModel.setPanicShakeEnabled(it) },
                     onSaveVaultPins = { real, decoy, keepDecoy -> viewModel.setVaultPins(real, decoy, keepDecoy) },
+                    onRecordPinFailure = { viewModel.recordPinFailure() },
+                    onClearPinFailures = { viewModel.clearPinFailures() },
                     availableUpdate = availableUpdate,
                     updateInstallState = updateInstallState,
                     onCheckGithubUpdate = { viewModel.checkForGithubUpdate() },

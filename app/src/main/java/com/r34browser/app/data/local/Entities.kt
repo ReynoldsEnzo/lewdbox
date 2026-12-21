@@ -7,12 +7,15 @@ import androidx.room.PrimaryKey
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.DoujinSource
 import com.r34browser.app.data.model.DoujinSummary
-import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 
-@Entity(tableName = "favorite_posts")
+@Entity(
+    tableName = "favorite_posts",
+    indices = [Index("id")]
+)
 data class FavoritePostEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey val postKey: String,
+    val id: Long,
     val previewUrl: String,
     val sampleUrl: String,
     val fileUrl: String,
@@ -43,6 +46,7 @@ fun FavoritePostEntity.toPost(): Post = Post(
 )
 
 fun Post.toFavoriteEntity(): FavoritePostEntity = FavoritePostEntity(
+    postKey = postKey,
     id = id,
     previewUrl = previewUrl,
     sampleUrl = sampleUrl,
@@ -66,7 +70,7 @@ data class CollectionEntity(
 
 @Entity(
     tableName = "collection_posts",
-    primaryKeys = ["collectionId", "postId"],
+    primaryKeys = ["collectionId", "postKey"],
     foreignKeys = [
         ForeignKey(
             entity = CollectionEntity::class,
@@ -76,16 +80,16 @@ data class CollectionEntity(
         ),
         ForeignKey(
             entity = FavoritePostEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["postId"],
+            parentColumns = ["postKey"],
+            childColumns = ["postKey"],
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("collectionId"), Index("postId")]
+    indices = [Index("collectionId"), Index("postKey")]
 )
 data class CollectionPostCrossRef(
     val collectionId: Long,
-    val postId: Long,
+    val postKey: String,
     val addedAt: Long = System.currentTimeMillis()
 )
 
@@ -105,7 +109,8 @@ data class SearchHistoryEntity(
 
 @Entity(tableName = "view_history")
 data class ViewHistoryEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey val postKey: String,
+    val id: Long,
     val previewUrl: String,
     val sampleUrl: String,
     val fileUrl: String,
@@ -136,6 +141,7 @@ fun ViewHistoryEntity.toPost(): Post = Post(
 )
 
 fun Post.toViewHistoryEntity(): ViewHistoryEntity = ViewHistoryEntity(
+    postKey = postKey,
     id = id,
     previewUrl = previewUrl,
     sampleUrl = sampleUrl,
@@ -154,9 +160,13 @@ fun Post.toViewHistoryEntity(): ViewHistoryEntity = ViewHistoryEntity(
  * Tracks ALL downloaded single posts (both public Gallery MediaStore AND private .nomedia)
  * so they appear inside the dedicated Downloads tab with offline tag search!
  */
-@Entity(tableName = "downloaded_media")
+@Entity(
+    tableName = "downloaded_media",
+    indices = [Index("id")]
+)
 data class DownloadedMediaEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey val postKey: String,
+    val id: Long,
     val booruSource: String,
     val fileName: String,
     val localUri: String, // content:// or file:// URI

@@ -65,7 +65,13 @@ class BackupSerializationTest {
                     booruSource = BooruSource.DANBOORU.name
                 )
             ),
-            collections = listOf(BackupCollection("Top Picks", listOf(999L))),
+            collections = listOf(
+                BackupCollection(
+                    name = "Top Picks",
+                    postIds = listOf(999L),
+                    postKeys = listOf("DANBOORU:999", "RULE34:999")
+                )
+            ),
             doujinFavorites = listOf(
                 BackupDoujinFavorite(
                     uniqueKey = "HITOMI:123456",

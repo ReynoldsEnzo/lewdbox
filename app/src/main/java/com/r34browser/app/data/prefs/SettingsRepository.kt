@@ -22,8 +22,11 @@ import com.r34browser.app.data.model.ReadingMode
 import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.security.PinHasher
+import com.r34browser.app.data.security.SecretCipher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -178,9 +181,9 @@ class SettingsRepository(private val context: Context) {
 
         AppSettings(
             userId = prefs[Keys.USER_ID] ?: DEFAULT_USER_ID,
-            apiKey = prefs[Keys.API_KEY] ?: DEFAULT_API_KEY,
+            apiKey = prefs[Keys.API_KEY]?.let { SecretCipher.decrypt(it) } ?: DEFAULT_API_KEY,
             gelbooruUserId = prefs[Keys.GELBOORU_USER_ID].orEmpty(),
-            gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY].orEmpty(),
+            gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY]?.let { SecretCipher.decrypt(it) }.orEmpty(),
             activeBooru = activeBooru,
             activeSubreddit = activeSubreddit,
             savedSubreddits = savedSubreddits,
@@ -218,16 +221,18 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setApiCredentials(userId: String, apiKey: String) {
+        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(apiKey) }
         context.dataStore.edit {
             it[Keys.USER_ID] = userId.trim()
-            it[Keys.API_KEY] = apiKey.trim()
+            it[Keys.API_KEY] = encryptedKey
         }
     }
 
     suspend fun setGelbooruCredentials(userId: String, apiKey: String) {
+        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(apiKey) }
         context.dataStore.edit {
             it[Keys.GELBOORU_USER_ID] = userId.trim()
-            it[Keys.GELBOORU_API_KEY] = apiKey.trim()
+            it[Keys.GELBOORU_API_KEY] = encryptedKey
         }
     }
 
@@ -376,12 +381,19 @@ class SettingsRepository(private val context: Context) {
     ) {
         val cleanReal = realPin.trim()
         val cleanDecoy = decoyPin.trim()
+        // Run PBKDF2 off the main/IO DataStore lock before editing preferences
+        val hashedReal = withContext(Dispatchers.Default) {
+            if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
+        }
+        val hashedDecoy = withContext(Dispatchers.Default) {
+            if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
+        }
         context.dataStore.edit { prefs ->
-            prefs[Keys.CUSTOM_PIN] = if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
+            prefs[Keys.CUSTOM_PIN] = hashedReal
             if (cleanReal.isEmpty()) {
                 prefs[Keys.DECOY_PIN] = ""
             } else if (cleanDecoy.isNotEmpty() || !keepExistingDecoyIfBlank) {
-                prefs[Keys.DECOY_PIN] = if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
+                prefs[Keys.DECOY_PIN] = hashedDecoy
             }
         }
     }
@@ -452,7 +464,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun upgradeLegacyPin(isDecoy: Boolean, plaintextPin: String) {
-        val hashed = PinHasher.hashPin(plaintextPin)
+        val hashed = withContext(Dispatchers.Default) { PinHasher.hashPin(plaintextPin) }
         if (hashed.isBlank()) return
         context.dataStore.edit { prefs ->
             if (isDecoy) {

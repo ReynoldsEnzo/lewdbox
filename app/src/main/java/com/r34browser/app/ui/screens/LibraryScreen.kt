@@ -73,8 +73,8 @@ private enum class LocalFavFilter(val label: String) {
 @Composable
 fun LibraryScreen(
     favorites: List<Post>,
-    favoriteIds: Set<Long>,
-    downloadedIds: Set<Long>,
+    favoriteIds: Set<String>,
+    downloadedIds: Set<String>,
     doujinFavorites: List<DoujinSummary>,
     downloadedDoujinKeys: Set<String>,
     doujinProgressMap: Map<String, Pair<Int, Int>>,

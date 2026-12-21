@@ -149,6 +149,7 @@ class MediaDownloader(
                 }
 
                 val entity = DownloadedMediaEntity(
+                    postKey = post.postKey,
                     id = post.id,
                     booruSource = post.booruSource.name,
                     fileName = fileName,
@@ -180,7 +181,8 @@ class MediaDownloader(
         positionMs: Long,
         hideFromGallery: Boolean
     ): Result<DownloadOutcome> = withContext(Dispatchers.IO) {
-        runCatching {
+        var tempVideoFile: File? = null
+        try {
             val rawUrl = post.fileUrl
             val targetUrl = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
                 post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
@@ -198,16 +200,24 @@ class MediaDownloader(
                         retriever.setDataSource(targetUrl.removePrefix("file://"))
                     }
                 } else {
-                    retriever.setDataSource(
-                        targetUrl,
-                        mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
-                    )
+                    // Download via OkHttp (honors DoH, Referer, and cookies) into a temp cache file
+                    val snapCacheDir = File(context.cacheDir, "snap_tmp").apply { if (!exists()) mkdirs() }
+                    val tmp = File(snapCacheDir, "vid_${System.nanoTime()}.mp4")
+                    tempVideoFile = tmp
+                    val req = Request.Builder().url(targetUrl).get().build()
+                    okHttpClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) throw IOException("Video download HTTP ${res.code}")
+                        val stream = res.body?.byteStream() ?: throw IOException("Empty video stream")
+                        tmp.outputStream().use { out -> stream.copyTo(out) }
+                    }
+                    retriever.setDataSource(tmp.absolutePath)
                 }
                 retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
                     ?: retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: throw IOException("Unable to extract video frame")
             } finally {
                 runCatching { retriever.release() }
+                tempVideoFile?.delete()
             }
 
             val timestampSec = (positionMs / 1000L).coerceAtLeast(0L)
@@ -273,6 +283,7 @@ class MediaDownloader(
                 }
 
                 val entity = DownloadedMediaEntity(
+                    postKey = "${post.booruSource.name}:$snapId",
                     id = snapId,
                     booruSource = post.booruSource.name,
                     fileName = fileName,
@@ -286,10 +297,14 @@ class MediaDownloader(
                     isPrivate = hideFromGallery,
                     fileSizeBytes = fileSize
                 )
-                DownloadOutcome(entity = entity, message = message)
+                Result.success(DownloadOutcome(entity = entity, message = message))
             } finally {
                 bitmap.recycle()
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -325,10 +340,12 @@ class MediaDownloader(
             ?.forEach { file ->
                 val postId = idRegex.find(file.nameWithoutExtension)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     ?: file.name.hashCode().toLong()
+                val detectedSource = inferSourceFromFileName(file.name)
                 found.add(
                     DownloadedMediaEntity(
+                        postKey = "${detectedSource.name}:$postId",
                         id = postId,
-                        booruSource = BooruSource.RULE34.name,
+                        booruSource = detectedSource.name,
                         fileName = file.name,
                         localUri = Uri.fromFile(file).toString(),
                         localPath = file.absolutePath,
@@ -376,10 +393,12 @@ class MediaDownloader(
                                 ?: rowId
                             val ext = name.substringAfterLast('.', "jpg")
                             val mType = if (defaultType == MediaType.VIDEO) MediaType.VIDEO else mediaTypeFromExt(ext)
+                            val detectedSource = inferSourceFromFileName(name)
                             found.add(
                                 DownloadedMediaEntity(
+                                    postKey = "${detectedSource.name}:$postId",
                                     id = postId,
-                                    booruSource = BooruSource.RULE34.name,
+                                    booruSource = detectedSource.name,
                                     fileName = name,
                                     localUri = contentUri.toString(),
                                     localPath = "",
@@ -587,6 +606,13 @@ class MediaDownloader(
         } catch (e: Throwable) {
             Result.failure(e)
         }
+    }
+
+    private fun inferSourceFromFileName(fileName: String): BooruSource {
+        val prefix = fileName.substringBefore('_').lowercase()
+        return BooruSource.entries.firstOrNull {
+            it.shortLabel.lowercase() == prefix || it.name.lowercase() == prefix
+        } ?: BooruSource.RULE34
     }
 
     private fun mediaTypeFromExt(ext: String): MediaType = when (ext.lowercase()) {

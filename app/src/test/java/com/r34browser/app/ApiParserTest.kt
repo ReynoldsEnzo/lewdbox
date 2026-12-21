@@ -1,7 +1,10 @@
 package com.r34browser.app
 
+import com.r34browser.app.data.api.DoujinApiClient
 import com.r34browser.app.data.api.RedGifsApiClient
+import com.r34browser.app.data.api.Rule34ApiClient
 import com.r34browser.app.data.model.ApiPostDto
+import okhttp3.OkHttpClient
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.MediaFilter
 import com.r34browser.app.data.model.MediaType
@@ -128,5 +131,66 @@ class ApiParserTest {
         )
         assertTrue(emptyTrendingUrl.contains("order=top28"))
         assertFalse(emptyTrendingUrl.contains("query="))
+    }
+
+    @Test
+    fun danbooru_parsePostsJson_extractsTagCategoriesAndDistinctPostKey() {
+        val fixture = """
+            [
+              {
+                "id": 500000,
+                "file_url": "https://cdn.donmai.us/original/ab/cd/test.png",
+                "large_file_url": "https://cdn.donmai.us/sample/ab/cd/sample.jpg",
+                "preview_file_url": "https://cdn.donmai.us/180x180/ab/cd/prev.jpg",
+                "image_width": 1600,
+                "image_height": 2400,
+                "rating": "q",
+                "score": 92,
+                "tag_string": "artist_one series_x char_y highres",
+                "tag_string_artist": "artist_one",
+                "tag_string_copyright": "series_x",
+                "tag_string_character": "char_y",
+                "tag_string_meta": "highres"
+              }
+            ]
+        """.trimIndent()
+
+        val client = Rule34ApiClient(OkHttpClient())
+        val posts = client.parseDanbooruPostsJson(fixture)
+        assertEquals(1, posts.size)
+        val p = posts.first()
+        assertEquals(500000L, p.id)
+        assertEquals(BooruSource.DANBOORU, p.booruSource)
+        assertEquals("DANBOORU:500000", p.postKey)
+        assertEquals(TagCategory.ARTIST, p.preloadedTagCategories["artist_one"])
+        assertEquals(TagCategory.COPYRIGHT, p.preloadedTagCategories["series_x"])
+        assertEquals(TagCategory.CHARACTER, p.preloadedTagCategories["char_y"])
+
+        // Same numeric ID on Rule34 produces a distinct Room primary key
+        val r34SameId = p.copy(booruSource = BooruSource.RULE34)
+        assertEquals("RULE34:500000", r34SameId.postKey)
+        assertFalse(p.postKey == r34SameId.postKey)
+    }
+
+    @Test
+    fun hitomiGgState_computesDeterministicSubdomainAndUrls() {
+        val gg = DoujinApiClient.HitomiGgState(
+            bPrefix = "1734567890/",
+            defaultO = 0,
+            altO = 1,
+            altCases = setOf(0x312),
+            fetchedAtMs = 0L
+        )
+        // hash ending with "123" -> hex = "3" + "12" = 0x312 -> in altCases -> m = 1 -> w2 / btn
+        val altHash = "abcdef0123456789abcdef0123456123"
+        assertEquals(0x312, gg.sFromHash(altHash))
+        assertEquals("https://w2.gold-usergeneratedcontent.net/1734567890/${0x312}/$altHash.webp", gg.webpPageUrl(altHash))
+        assertEquals("https://btn.gold-usergeneratedcontent.net/webpbigtn/3/12/$altHash.webp", gg.coverThumbUrl(altHash))
+
+        // hash ending with "004" -> hex = "4" + "00" = 0x400 -> defaultO = 0 -> w1 / atn
+        val defHash = "abcdef0123456789abcdef0123456004"
+        assertEquals(0x400, gg.sFromHash(defHash))
+        assertEquals("https://w1.gold-usergeneratedcontent.net/1734567890/${0x400}/$defHash.webp", gg.webpPageUrl(defHash))
+        assertEquals("https://atn.gold-usergeneratedcontent.net/webpbigtn/4/00/$defHash.webp", gg.coverThumbUrl(defHash))
     }
 }

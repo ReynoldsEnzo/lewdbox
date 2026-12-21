@@ -133,6 +133,8 @@ fun SettingsScreen(
     onSetVolumeButtonNav: (Boolean) -> Unit,
     onSetPanicShake: (Boolean) -> Unit,
     onSaveVaultPins: (String, String, Boolean) -> Unit,
+    onRecordPinFailure: () -> Unit,
+    onClearPinFailures: () -> Unit,
     availableUpdate: AppReleaseUpdate?,
     updateInstallState: UpdateInstallState,
     onCheckGithubUpdate: suspend () -> Result<AppReleaseUpdate>,
@@ -161,6 +163,7 @@ fun SettingsScreen(
     var confirmCurrentPinInput by remember { mutableStateOf("") }
     var confirmPinError by remember { mutableStateOf(false) }
     var isVerifyingCurrentPin by remember { mutableStateOf(false) }
+    var pinValidationError by remember { mutableStateOf<String?>(null) }
     var smartPasteInput by remember { mutableStateOf("") }
     var blacklistInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
@@ -660,11 +663,13 @@ fun SettingsScreen(
                                             }
                                             isVerifyingCurrentPin = false
                                             if (valid) {
+                                                onClearPinFailures()
                                                 action()
                                                 pendingPinConfirmAction = null
                                                 confirmCurrentPinInput = ""
                                                 confirmPinError = false
                                             } else {
+                                                onRecordPinFailure()
                                                 confirmPinError = true
                                                 confirmCurrentPinInput = ""
                                             }
@@ -704,7 +709,12 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = realPinInput,
-                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) realPinInput = it },
+                            onValueChange = {
+                                if (it.length <= 8 && it.all(Char::isDigit)) {
+                                    realPinInput = it
+                                    pinValidationError = null
+                                }
+                            },
                             label = { Text(if (settings.customPin.isNotBlank()) "New Primary PIN" else "Primary PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -713,7 +723,12 @@ fun SettingsScreen(
                         )
                         OutlinedTextField(
                             value = decoyPinInput,
-                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
+                            onValueChange = {
+                                if (it.length <= 8 && it.all(Char::isDigit)) {
+                                    decoyPinInput = it
+                                    pinValidationError = null
+                                }
+                            },
                             label = { Text(if (settings.decoyPin.isNotBlank()) "New Decoy (keep)" else "Decoy PIN (Safe)") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -721,10 +736,17 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    pinValidationError?.let { err ->
+                        Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
                                 if (realPinInput.isNotBlank()) {
+                                    if (decoyPinInput.isNotBlank() && decoyPinInput == realPinInput) {
+                                        pinValidationError = "Primary PIN and Decoy PIN must be different."
+                                        return@OutlinedButton
+                                    }
                                     val newReal = realPinInput
                                     val newDecoy = decoyPinInput
                                     val keepDecoy = settings.decoyPin.isNotBlank() && newDecoy.isBlank()
@@ -732,6 +754,7 @@ fun SettingsScreen(
                                         onSaveVaultPins(newReal, newDecoy, keepDecoy)
                                         realPinInput = ""
                                         decoyPinInput = ""
+                                        pinValidationError = null
                                     }
                                     if (settings.customPin.isNotBlank()) {
                                         pendingPinConfirmAction = "update your vault PINs" to applySave

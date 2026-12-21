@@ -46,7 +46,7 @@ object DohDns : Dns {
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val hostLocks = ConcurrentHashMap<String, Any>()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val parallelPool = Executors.newCachedThreadPool { r ->
+    private val parallelPool = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "DohDns-Resolver").apply { isDaemon = true }
     }
 
@@ -119,14 +119,19 @@ object DohDns : Dns {
     }
 
     private fun resolveDualStackParallel(endpoint: String, hostname: String): DohAnswer? {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L)
         val v4Future = parallelPool.submit(Callable {
             resolveViaJsonDoh(endpoint, hostname, recordType = "A", expectedNumericType = 1)
         })
         val v6Future = parallelPool.submit(Callable {
             resolveViaJsonDoh(endpoint, hostname, recordType = "AAAA", expectedNumericType = 28)
         })
-        val ipv4 = runCatching { v4Future.get(3, TimeUnit.SECONDS) }.getOrNull()
-        val ipv6 = runCatching { v6Future.get(3, TimeUnit.SECONDS) }.getOrNull()
+        val ipv4 = runCatching {
+            v4Future.get((deadlineNanos - System.nanoTime()).coerceAtLeast(1L), TimeUnit.NANOSECONDS)
+        }.onFailure { v4Future.cancel(true) }.getOrNull()
+        val ipv6 = runCatching {
+            v6Future.get((deadlineNanos - System.nanoTime()).coerceAtLeast(1L), TimeUnit.NANOSECONDS)
+        }.onFailure { v6Future.cancel(true) }.getOrNull()
         val combined = buildList {
             ipv4?.addresses?.let { addAll(it) }
             ipv6?.addresses?.let { addAll(it) }
