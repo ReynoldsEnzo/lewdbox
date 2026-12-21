@@ -57,11 +57,11 @@ import com.r34browser.app.data.model.MediaType
 import com.r34browser.app.data.model.Post
 
 private enum class DownloadFilter(val label: String) {
-    ALL("Tout"),
+    ALL("All"),
     IMAGES("Images"),
-    VIDEOS("Vidéos"),
+    VIDEOS("Videos"),
     GIFS("GIF"),
-    MANGAS("Mangas")
+    MANGAS("Manga")
 }
 
 @Composable
@@ -130,15 +130,15 @@ fun DownloadsScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("Téléchargements", style = MaterialTheme.typography.titleLarge)
+                Text("Downloads", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "${downloadedMedia.size} média(s) • ${downloadedDoujins.size} manga(s) • ${formatBytes(totalBytes)}",
+                    text = "${downloadedMedia.size} media • ${downloadedDoujins.size} manga • ${formatBytes(totalBytes)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
             IconButton(onClick = onRefreshScan) {
-                Icon(Icons.Default.Refresh, contentDescription = "Rescanner les fichiers")
+                Icon(Icons.Default.Refresh, contentDescription = "Rescan files")
             }
         }
 
@@ -188,13 +188,13 @@ fun DownloadsScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Rechercher hors-ligne par tag, titre ou #ID...", fontSize = 13.sp) },
+            placeholder = { Text("Search offline by tag, title, or #ID...", fontSize = 13.sp) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             trailingIcon = {
                 if (searchQuery.isNotBlank()) {
                     IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = "Effacer", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                     }
                 }
             },
@@ -228,8 +228,8 @@ fun DownloadsScreen(
         if (filter == DownloadFilter.MANGAS) {
             if (filteredDoujins.isEmpty()) {
                 EmptyDownloadsView(
-                    title = "Aucun manga téléchargé",
-                    subtitle = "Ouvre un doujinshi dans l'onglet Mangas et touche l'icône Télécharger pour le lire 100 % hors-ligne ici."
+                    title = "No downloaded manga",
+                    subtitle = "Open a doujinshi in the Manga tab and tap Download to read it 100% offline here."
                 )
             } else {
                 LazyVerticalGrid(
@@ -257,7 +257,7 @@ fun DownloadsScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
-                                    contentDescription = "Supprimer",
+                                    contentDescription = "Delete",
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier
                                         .padding(4.dp)
@@ -270,15 +270,15 @@ fun DownloadsScreen(
             }
         } else if (filteredMediaPosts.isEmpty() && filteredDoujins.isEmpty()) {
             EmptyDownloadsView(
-                title = "Aucun téléchargement trouvé",
-                subtitle = "Tous tes téléchargements (Galerie Samsung ET mode Privé .nomedia) apparaissent automatiquement ici, consultables même hors-ligne."
+                title = "No downloads found",
+                subtitle = "All your downloads (Gallery and Private .nomedia) appear automatically here for offline viewing."
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Horizontal carousel of offline mangas at top when in ALL mode
                 if (filter == DownloadFilter.ALL && filteredDoujins.isNotEmpty()) {
                     Text(
-                        text = "Mangas hors-ligne (${filteredDoujins.size})",
+                        text = "Offline Manga (${filteredDoujins.size})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -350,10 +350,10 @@ private fun EmptyDownloadsView(title: String, subtitle: String) {
 }
 
 private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes o"
+    if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
-    if (kb < 1024.0) return "%.1f Ko".format(kb)
+    if (kb < 1024.0) return "%.1f KB".format(kb)
     val mb = kb / 1024.0
-    if (mb < 1024.0) return "%.1f Mo".format(mb)
-    return "%.2f Go".format(mb / 1024.0)
+    if (mb < 1024.0) return "%.1f MB".format(mb)
+    return "%.2f GB".format(mb / 1024.0)
 }

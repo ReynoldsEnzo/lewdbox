@@ -128,9 +128,9 @@ fun DoujinScreen(
                     placeholder = {
                         Text(
                             text = if (activeSource == DoujinSource.NHENTAI) {
-                                "Rechercher tag, titre ou code (#177013)..."
+                                "Search tag, title, or code (#177013)..."
                             } else {
-                                "Rechercher un manga / doujinshi..."
+                                "Search manga / doujinshi..."
                             },
                             fontSize = 13.sp
                         )
@@ -145,7 +145,7 @@ fun DoujinScreen(
                                 searchInput = ""
                                 onSearchSubmit("")
                             }) {
-                                Icon(Icons.Default.Close, contentDescription = "Effacer", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                             }
                         }
                     },
@@ -213,11 +213,11 @@ fun DoujinScreen(
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = "Vérification Cloudflare (${activeSource.label})",
+                                    text = "Cloudflare Verification (${activeSource.label})",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = state.errorMessage ?: "Valide la vérification humaine dans le navigateur intégré puis reviens ici : la session sera automatiquement partagée !",
+                                    text = state.errorMessage ?: "Complete the verification in the built-in browser and return here — your session cookie is shared automatically!",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -227,15 +227,15 @@ fun DoujinScreen(
                                 ) {
                                     Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Ouvrir la vérification")
+                                    Text("Open Verification")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = onRefresh) {
-                                        Text("Réessayer")
+                                        Text("Retry")
                                     }
                                     if (activeSource == DoujinSource.NHENTAI) {
                                         OutlinedButton(onClick = { onSourceChange(DoujinSource.HENTAIFOX) }) {
-                                            Text("Passer sur HentaiFox")
+                                            Text("Switch to HentaiFox")
                                         }
                                     }
                                 }
@@ -249,7 +249,7 @@ fun DoujinScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.height(10.dp))
-                            Text("Chargement ${activeSource.label}...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Loading ${activeSource.label}...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -265,16 +265,16 @@ fun DoujinScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Erreur ${activeSource.label}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                            Text("${activeSource.label} Error", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                             Text(state.errorMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = onRefresh) {
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Réessayer")
+                                    Text("Retry")
                                 }
                                 OutlinedButton(onClick = { onOpenCloudflareWebView(activeSource.baseUrl) }) {
-                                    Text("Ouvrir Web")
+                                    Text("Open Web")
                                 }
                             }
                         }
@@ -283,7 +283,7 @@ fun DoujinScreen(
 
                 state.items.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Aucun manga trouvé pour cette recherche.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No manga found for this query.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -369,7 +369,7 @@ fun DoujinCoverCard(
                         .padding(6.dp)
                 ) {
                     Text(
-                        text = if (item.isOffline) "Hors-ligne" else item.source.label,
+                        text = if (item.isOffline) "Offline" else item.source.label,
                         color = MaterialTheme.colorScheme.primary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -388,7 +388,7 @@ fun DoujinCoverCard(
                         Surface(shape = RoundedCornerShape(6.dp), color = Color.Black.copy(alpha = 0.72f)) {
                             Icon(
                                 imageVector = Icons.Default.DownloadDone,
-                                contentDescription = "Téléchargé",
+                                contentDescription = "Downloaded",
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier
                                     .padding(3.dp)
@@ -400,7 +400,7 @@ fun DoujinCoverCard(
                         Surface(shape = RoundedCornerShape(6.dp), color = Color.Black.copy(alpha = 0.72f)) {
                             Icon(
                                 imageVector = Icons.Default.Favorite,
-                                contentDescription = "Favori",
+                                contentDescription = "Favorite",
                                 tint = Color(0xFFFF5C8A),
                                 modifier = Modifier
                                     .padding(3.dp)

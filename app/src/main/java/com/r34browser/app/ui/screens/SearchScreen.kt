@@ -67,12 +67,12 @@ import com.r34browser.app.data.model.TagSuggestion
 private val QUICK_FILTER_TAGS = listOf(
     "score:>=100" to "Score 100+",
     "score:>=500" to "Score 500+",
-    "video" to "Vidéo",
-    "animated" to "Animé",
-    "sound" to "Avec son",
-    "highres" to "Haute rés.",
-    "sort:score:desc" to "Top score",
-    "-ai_generated" to "Sans IA"
+    "video" to "Video",
+    "animated" to "Animated",
+    "sound" to "With Sound",
+    "highres" to "High-Res",
+    "sort:score:desc" to "Top Score",
+    "-ai_generated" to "No AI"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -140,10 +140,10 @@ fun SearchScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
-                text = "Recherche par tags",
+                text = "Tag Search",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f)
             )
@@ -151,7 +151,7 @@ fun SearchScreen(
                 IconButton(onClick = { onSaveSearch(selectedTags.joinToString(" ")) }) {
                     Icon(
                         imageVector = Icons.Default.BookmarkBorder,
-                        contentDescription = "Sauvegarder la recherche",
+                        contentDescription = "Save search",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -171,7 +171,7 @@ fun SearchScreen(
         OutlinedTextField(
             value = inputText,
             onValueChange = { inputText = it },
-            placeholder = { Text("Tape un tag (ex: zelda, animated, -ai_generated)...") },
+            placeholder = { Text("Type a tag (e.g. zelda, animated, -ai_generated)...") },
             singleLine = true,
             leadingIcon = {
                 Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -188,10 +188,10 @@ fun SearchScreen(
                     }
                     if (inputText.isNotBlank()) {
                         IconButton(onClick = { addTagToken(inputText, exclude = false) }) {
-                            Icon(Icons.Default.Add, contentDescription = "Ajouter tag")
+                            Icon(Icons.Default.Add, contentDescription = "Add tag")
                         }
                         IconButton(onClick = { inputText = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Effacer")
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
                         }
                     }
                 }
@@ -218,12 +218,12 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Tags actifs (touche un tag pour inclure/exclure)",
+                        text = "Active tags (tap a tag to toggle include/exclude)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(onClick = { selectedTags.clear() }) {
-                        Text("Tout vider", fontSize = 12.sp)
+                        Text("Clear all", fontSize = 12.sp)
                     }
                 }
                 FlowRow(
@@ -239,7 +239,7 @@ fun SearchScreen(
                             trailingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Retirer",
+                                    contentDescription = "Remove",
                                     modifier = Modifier
                                         .size(16.dp)
                                         .clickable { selectedTags.remove(tag) }
@@ -272,7 +272,7 @@ fun SearchScreen(
             if (inputText.trim().length >= 2 && suggestions.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Suggestions Rule34",
+                        text = "Tag Suggestions",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -313,7 +313,7 @@ fun SearchScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Remove,
-                                    contentDescription = "Exclure",
+                                    contentDescription = "Exclude",
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -323,7 +323,7 @@ fun SearchScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
-                                    contentDescription = "Inclure",
+                                    contentDescription = "Include",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -334,7 +334,7 @@ fun SearchScreen(
                 // Quick filter chips
                 item {
                     Text(
-                        text = "Filtres rapides",
+                        text = "Quick Filters",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -357,7 +357,7 @@ fun SearchScreen(
                     item {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Recherches sauvegardées",
+                            text = "Saved Searches",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -394,7 +394,7 @@ fun SearchScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
-                                        contentDescription = "Supprimer",
+                                        contentDescription = "Delete",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -416,12 +416,12 @@ fun SearchScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Recherches récentes",
+                                text = "Recent Searches",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             TextButton(onClick = onClearHistory) {
-                                Text("Effacer", fontSize = 12.sp)
+                                Text("Clear", fontSize = 12.sp)
                             }
                         }
                     }
@@ -453,7 +453,7 @@ fun SearchScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Supprimer",
+                                    contentDescription = "Delete",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )

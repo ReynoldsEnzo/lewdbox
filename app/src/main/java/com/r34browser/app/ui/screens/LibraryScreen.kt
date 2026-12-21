@@ -64,9 +64,9 @@ import com.r34browser.app.data.model.Post
 import kotlinx.coroutines.flow.Flow
 
 private enum class LocalFavFilter(val label: String) {
-    ALL("Tout"),
+    ALL("All"),
     IMAGES("Images"),
-    VIDEOS("Vidéos"),
+    VIDEOS("Videos"),
     GIFS("GIF")
 }
 
@@ -121,12 +121,12 @@ fun LibraryScreen(
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Nouvelle collection") },
+            title = { Text("New Collection") },
             text = {
                 OutlinedTextField(
                     value = newCollectionName,
                     onValueChange = { newCollectionName = it },
-                    placeholder = { Text("Nom du dossier (ex: Top, Vidéos...)") },
+                    placeholder = { Text("Folder name (e.g. Top, Videos...)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -141,12 +141,12 @@ fun LibraryScreen(
                         }
                     }
                 ) {
-                    Text("Créer")
+                    Text("Create")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Annuler")
+                    Text("Cancel")
                 }
             }
         )
@@ -170,7 +170,7 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { activeCollection = null }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
                 Text(
                     text = "${openedCollection.name} (${collectionPosts.size})",
@@ -180,19 +180,19 @@ fun LibraryScreen(
                 if (collectionPosts.isNotEmpty()) {
                     if (collectionPosts.any { it.mediaType == MediaType.VIDEO }) {
                         IconButton(onClick = { onPlayVideosAsReels(collectionPosts, openedCollection.name) }) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = "Lire vidéos en Reels", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.PlayCircle, contentDescription = "Play videos as Reels", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     TextButton(onClick = { onDownloadCollection(collectionPosts) }) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Tout DL", fontSize = 12.sp)
+                        Text("DL All", fontSize = 12.sp)
                     }
                 }
             }
             if (collectionPosts.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Aucun post dans cette collection.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No posts in this collection.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 PostsStaggeredGrid(
@@ -222,12 +222,12 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Favoris & Listes", style = MaterialTheme.typography.titleLarge)
+            Text("Favorites & Lists", style = MaterialTheme.typography.titleLarge)
             when (selectedTab) {
                 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
                     if (favorites.any { it.mediaType == MediaType.VIDEO }) {
-                        IconButton(onClick = { onPlayVideosAsReels(favorites, "Reels Favoris") }) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = "Lire vidéos en Reels", tint = MaterialTheme.colorScheme.primary)
+                        IconButton(onClick = { onPlayVideosAsReels(favorites, "Favorite Reels") }) {
+                            Icon(Icons.Default.PlayCircle, contentDescription = "Play videos as Reels", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     TextButton(
@@ -239,7 +239,7 @@ fun LibraryScreen(
                         } else {
                             Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Importer r34", fontSize = 12.sp)
+                            Text("Import R34", fontSize = 12.sp)
                         }
                     }
                 }
@@ -250,7 +250,7 @@ fun LibraryScreen(
                 }
                 3 -> if (viewHistory.isNotEmpty()) {
                     TextButton(onClick = onClearHistory) {
-                        Text("Effacer")
+                        Text("Clear")
                     }
                 }
             }
@@ -262,9 +262,9 @@ fun LibraryScreen(
             edgePadding = 8.dp
         ) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Posts (${favorites.size})") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Mangas (${doujinFavorites.size})") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Manga (${doujinFavorites.size})") })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Collections (${collections.size})") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Historique") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("History") })
         }
 
         when (selectedTab) {
@@ -280,16 +280,16 @@ fun LibraryScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Aucun favori pour l'instant", style = MaterialTheme.typography.titleMedium)
+                            Text("No favorites yet", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Tous tes favoris sont stockés localement et sans limite. Tu peux aussi importer tes favoris rule34.xxx !",
+                                "All your favorites are stored locally with no limits. You can also import your rule34.xxx favorites!",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(onClick = onImportAccountFavorites, enabled = !isImportingFavorites) {
                                 Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Importer mes favoris rule34.xxx")
+                                Text("Import rule34.xxx favorites")
                             }
                         }
                     }
@@ -298,13 +298,13 @@ fun LibraryScreen(
                         OutlinedTextField(
                             value = favSearchQuery,
                             onValueChange = { favSearchQuery = it },
-                            placeholder = { Text("Filtrer mes favoris par tag ou #ID...", fontSize = 13.sp) },
+                            placeholder = { Text("Filter favorites by tag or #ID...", fontSize = 13.sp) },
                             singleLine = true,
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             trailingIcon = {
                                 if (favSearchQuery.isNotBlank()) {
                                     IconButton(onClick = { favSearchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Effacer", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                                     }
                                 }
                             },
@@ -330,14 +330,14 @@ fun LibraryScreen(
                                 FilterChip(
                                     selected = favSortByScore,
                                     onClick = { favSortByScore = !favSortByScore },
-                                    label = { Text(if (favSortByScore) "Tri: Score ★" else "Tri: Récents", fontSize = 12.sp) }
+                                    label = { Text(if (favSortByScore) "Sort: Score ★" else "Sort: Latest", fontSize = 12.sp) }
                                 )
                             }
                         }
 
                         if (filteredFavorites.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Aucun favori ne correspond à ce filtre.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("No favorites match this filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         } else {
                             PostsStaggeredGrid(
@@ -348,7 +348,7 @@ fun LibraryScreen(
                                 isLoadingMore = false,
                                 endReached = true,
                                 showScrollToTopButton = true,
-                                onPostClick = { idx -> onOpenPost(filteredFavorites, idx, "Favoris") },
+                                onPostClick = { idx -> onOpenPost(filteredFavorites, idx, "Favorites") },
                                 onLoadMore = {}
                             )
                         }
@@ -360,7 +360,7 @@ fun LibraryScreen(
                 if (doujinFavorites.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            "Aucun manga favori. Ajoute des doujinshis depuis l'onglet Mangas !",
+                            "No favorite manga yet. Save doujinshis from the Manga tab!",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -392,12 +392,12 @@ fun LibraryScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Aucune collection", style = MaterialTheme.typography.titleMedium)
-                            Text("Crée des dossiers personnalisés pour trier tes favoris.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("No collections", style = MaterialTheme.typography.titleMedium)
+                            Text("Create custom folders to organize your favorites.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(onClick = { showCreateDialog = true }) {
                                 Icon(Icons.Default.Add, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Créer une collection")
+                                Text("Create collection")
                             }
                         }
                     }
@@ -432,11 +432,11 @@ fun LibraryScreen(
                                     }
                                     if (postsInCol.isNotEmpty()) {
                                         IconButton(onClick = { onDownloadCollection(postsInCol) }) {
-                                            Icon(Icons.Default.Download, contentDescription = "Tout télécharger", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(Icons.Default.Download, contentDescription = "Download all", tint = MaterialTheme.colorScheme.primary)
                                         }
                                     }
                                     IconButton(onClick = { onDeleteCollection(col.id) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -448,7 +448,7 @@ fun LibraryScreen(
             3 -> {
                 if (viewHistory.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Historique vide", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("History is empty", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     PostsStaggeredGrid(
@@ -459,7 +459,7 @@ fun LibraryScreen(
                         isLoadingMore = false,
                         endReached = true,
                         showScrollToTopButton = true,
-                        onPostClick = { idx -> onOpenPost(viewHistory, idx, "Historique") },
+                        onPostClick = { idx -> onOpenPost(viewHistory, idx, "History") },
                         onLoadMore = {}
                     )
                 }

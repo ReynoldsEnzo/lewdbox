@@ -161,7 +161,7 @@ fun DoujinReaderScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(12.dp))
-                        Text("Chargement des pages...", color = Color.White)
+                        Text("Loading pages...", color = Color.White)
                     }
                 }
             }
@@ -173,11 +173,11 @@ fun DoujinReaderScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(24.dp)
                     ) {
-                        Text("Vérification Cloudflare requise", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text("Cloudflare verification required", color = Color.White, style = MaterialTheme.typography.titleMedium)
                         Button(onClick = { onOpenCloudflare(cloudflareUrl) }) {
-                            Text("Ouvrir dans le navigateur intégré")
+                            Text("Open in built-in browser")
                         }
-                        Button(onClick = onRetry) { Text("Réessayer") }
+                        Button(onClick = onRetry) { Text("Retry") }
                     }
                 }
             }
@@ -189,11 +189,11 @@ fun DoujinReaderScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(24.dp)
                     ) {
-                        Text("Impossible de charger ce manga", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                        Text(errorMessage ?: "Aucune page trouvée", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                        Text("Unable to load manga", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text(errorMessage ?: "No pages found", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onRetry) { Text("Réessayer") }
-                            Button(onClick = onBack) { Text("Retour") }
+                            Button(onClick = onRetry) { Text("Retry") }
+                            Button(onClick = onBack) { Text("Back") }
                         }
                     }
                 }
@@ -367,7 +367,7 @@ fun DoujinReaderScreen(
                             }
                             if (detail.artists.isNotEmpty()) {
                                 item {
-                                    Text("Artistes", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFDBA74))
+                                    Text("Artists", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFDBA74))
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         detail.artists.forEach { a ->
                                             AssistChip(
@@ -380,7 +380,7 @@ fun DoujinReaderScreen(
                             }
                             if (detail.parodies.isNotEmpty()) {
                                 item {
-                                    Text("Séries / Parodies", style = MaterialTheme.typography.labelMedium, color = Color(0xFFD8B4FE))
+                                    Text("Series / Parodies", style = MaterialTheme.typography.labelMedium, color = Color(0xFFD8B4FE))
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         detail.parodies.forEach { p ->
                                             AssistChip(
@@ -455,7 +455,7 @@ private fun DoujinReaderOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -475,7 +475,7 @@ private fun DoujinReaderOverlay(
                     // Reading mode dropdown
                     Box {
                         IconButton(onClick = { onToggleModeMenu(true) }) {
-                            Icon(Icons.Default.AutoStories, contentDescription = "Mode lecture", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.AutoStories, contentDescription = "Reading mode", tint = MaterialTheme.colorScheme.primary)
                         }
                         DropdownMenu(expanded = showModeMenu, onDismissRequest = { onToggleModeMenu(false) }) {
                             ReadingMode.entries.forEach { mode ->
@@ -496,7 +496,7 @@ private fun DoujinReaderOverlay(
                     IconButton(onClick = onToggleFavorite) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Favori",
+                            contentDescription = "Favorite",
                             tint = if (isFavorite) Color(0xFFFF5C8A) else Color.White
                         )
                     }
@@ -505,14 +505,14 @@ private fun DoujinReaderOverlay(
                         IconButton(onClick = onDownload, enabled = activeDownload == null) {
                             Icon(
                                 imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                                contentDescription = "Télécharger hors-ligne",
+                                contentDescription = "Download offline",
                                 tint = if (isDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                             )
                         }
                     }
 
                     IconButton(onClick = onOpenInfo) {
-                        Icon(Icons.Default.Info, contentDescription = "Infos", tint = Color.White)
+                        Icon(Icons.Default.Info, contentDescription = "Info", tint = Color.White)
                     }
 
                     if (!detail.summary.isOffline) {
@@ -529,7 +529,7 @@ private fun DoujinReaderOverlay(
                 if (activeDownload != null && activeDownload.total > 0) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                         Text(
-                            text = "Téléchargement hors-ligne : ${activeDownload.current}/${activeDownload.total} pages",
+                            text = "Downloading offline: ${activeDownload.current}/${activeDownload.total} pages",
                             color = MaterialTheme.colorScheme.primary,
                             fontSize = 11.sp
                         )
@@ -642,7 +642,7 @@ private fun DoujinPageItem(
                         .height(220.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Erreur chargement page $pageNumber", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Text("Error loading page $pageNumber", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                 }
             },
             modifier = Modifier

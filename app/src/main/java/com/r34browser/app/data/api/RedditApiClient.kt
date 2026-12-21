@@ -104,7 +104,7 @@ class RedditApiClient(
         val children: JsonArray = okHttpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty().trim()
             if (!res.isSuccessful) {
-                throw IOException("Reddit r/$activeSub HTTP ${res.code} (vérifie le nom du subreddit)")
+                throw IOException("Reddit r/$activeSub HTTP ${res.code} (check subreddit name)")
             }
             if (!body.startsWith("{")) return@withContext emptyList()
             val dataObj = json.parseToJsonElement(body).jsonObject["data"] as? JsonObject

@@ -129,7 +129,7 @@ fun ReelsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(10.dp))
-                        Text("Chargement des vidéos...", color = Color.White)
+                        Text("Loading videos...", color = Color.White)
                     }
                 }
             }
@@ -141,12 +141,12 @@ fun ReelsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(24.dp)
                     ) {
-                        Text("Erreur chargement vidéos", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text("Video loading error", color = Color.White, style = MaterialTheme.typography.titleMedium)
                         Text(state.errorMessage, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                         Button(onClick = onRefresh) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Réessayer")
+                            Text("Retry")
                         }
                     }
                 }
@@ -155,8 +155,8 @@ fun ReelsScreen(
             state.videos.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Aucune vidéo trouvée pour ces tags.", color = Color.White)
-                        Button(onClick = onBack) { Text("Retour") }
+                        Text("No videos found for these tags.", color = Color.White)
+                        Button(onClick = onBack) { Text("Back") }
                     }
                 }
             }
@@ -213,7 +213,7 @@ fun ReelsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
             Text(
                 text = "${state.title} (${state.videos.size})",
@@ -378,14 +378,14 @@ private fun ReelVideoItem(
                 exoPlayer.prepare()
                 exoPlayer.play()
             }) {
-                Text("Réessayer la vidéo")
+                Text("Retry video")
             }
         }
 
         if (!isPlaying && !isBuffering && !hasError) {
             Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.6f), modifier = Modifier.size(64.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Lire", tint = Color.White, modifier = Modifier.size(38.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(38.dp))
                 }
             }
         }
@@ -420,7 +420,7 @@ private fun ReelVideoItem(
             )
             ReelRailButton(
                 icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                label = if (isMuted) "Muet" else "Son",
+                label = if (isMuted) "Muted" else "Sound",
                 tint = Color.White,
                 onClick = onToggleMute
             )
@@ -443,14 +443,14 @@ private fun ReelVideoItem(
             }
             ReelRailButton(
                 icon = Icons.Default.Share,
-                label = "Lien",
+                label = "Link",
                 tint = Color.White,
                 onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, post.webUrl)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Partager"))
+                    context.startActivity(Intent.createChooser(shareIntent, "Share"))
                 }
             )
         }

@@ -97,7 +97,7 @@ fun WebModeScreen(
             if (parsed != null) {
                 onCredentialsDetected(parsed.first, parsed.second)
             } else {
-                onMessage("Clé non détectée sur cette page. Connecte-toi puis va dans Account → Options tout en bas.")
+                onMessage("API key not detected on this page. Sign in, then scroll to the bottom of Account → Options.")
             }
         }
     }
@@ -118,14 +118,14 @@ fun WebModeScreen(
                 runCatching { CookieManager.getInstance().flush() }
                 onBack()
             }) {
-                Icon(Icons.Default.Close, contentDescription = "Fermer")
+                Icon(Icons.Default.Close, contentDescription = "Close")
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
-                        apiHelperMode -> "Récupération clé API (gratuit)"
-                        cloudflareVerifyMode -> "Vérification session"
-                        else -> "Navigateur intégré"
+                        apiHelperMode -> "Get Free API Key"
+                        cloudflareVerifyMode -> "Session Verification"
+                        else -> "Built-in Browser"
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
@@ -140,16 +140,16 @@ fun WebModeScreen(
                 )
             }
             IconButton(onClick = { webViewRef?.goBack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Précédent", modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = { webViewRef?.goForward() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Suivant", modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = { webViewRef?.reload() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "Recharger", modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Reload", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = { webViewRef?.loadUrl(startUrl) }) {
-                Icon(Icons.Default.Home, contentDescription = "Accueil", modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(20.dp))
             }
         }
 
@@ -176,7 +176,7 @@ fun WebModeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Connecte-toi puis touche Détecter sur la page Options (en bas : API Access Credentials).",
+                        text = "Sign in, then tap Detect on the Options page (bottom: API Access Credentials).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
@@ -187,7 +187,7 @@ fun WebModeScreen(
                     ) {
                         Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Détecter", fontSize = 12.sp)
+                        Text("Detect", fontSize = 12.sp)
                     }
                 }
             }
@@ -204,7 +204,7 @@ fun WebModeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Une fois la page chargée, touche « Terminé » pour revenir au lecteur natif.",
+                        text = "Once the page loads, tap \"Done\" to return to the native reader.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
@@ -218,7 +218,7 @@ fun WebModeScreen(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Terminé", fontSize = 12.sp)
+                        Text("Done", fontSize = 12.sp)
                     }
                 }
             }

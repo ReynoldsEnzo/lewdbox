@@ -142,19 +142,19 @@ fun SettingsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         item {
-            Text("Paramètres", style = MaterialTheme.typography.titleLarge)
+            Text("Settings", style = MaterialTheme.typography.titleLarge)
             Text(
-                "100% gratuit • Sans pub • Sans abonnement",
+                "100% Free • Ad-Free • No Subscriptions",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
         }
 
-        // Section 1: API Rule34
+        // Section 1: Rule34 API
         item {
-            SettingsCard(title = "Clé API Rule34 (gratuite)", icon = Icons.Default.Key) {
+            SettingsCard(title = "Rule34 API Key (Free)", icon = Icons.Default.Key) {
                 Text(
-                    text = "rule34.xxx demande un User ID + une clé API gratuits (dans Account → Options tout en bas). Tu peux les récupérer en 1 clic ou les coller ici.",
+                    text = "rule34.xxx requires a free User ID + API Key (found at the bottom of Account → Options). Auto-detect them in 1 tap or paste them below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -170,7 +170,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Récupérer (Web)", fontSize = 12.sp)
+                        Text("Auto-Detect", fontSize = 12.sp)
                     }
                     if (settings.showWebMode) {
                         OutlinedButton(
@@ -180,7 +180,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Mode Web", fontSize = 12.sp)
+                            Text("Web Mode", fontSize = 12.sp)
                         }
                     }
                 }
@@ -195,10 +195,10 @@ fun SettingsScreen(
                             apiKeyInput = parsed.second
                             smartPasteInput = ""
                             onSaveApiCredentials(parsed.first, parsed.second)
-                            testStatus = "Identifiants détectés et enregistrés !"
+                            testStatus = "Credentials detected and saved!"
                         }
                     },
-                    label = { Text("Collage rapide (&api_key=...&user_id=...)") },
+                    label = { Text("Quick paste (&api_key=...&user_id=...)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -228,7 +228,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Enregistrer")
+                        Text("Save")
                     }
                     OutlinedButton(
                         onClick = {
@@ -238,8 +238,8 @@ fun SettingsScreen(
                                 val res = onTestConnection(userIdInput, apiKeyInput)
                                 isTesting = false
                                 testStatus = res.fold(
-                                    onSuccess = { count -> "Connexion réussie ($count posts reçus) !" },
-                                    onFailure = { err -> "Échec : ${err.message}" }
+                                    onSuccess = { count -> "Connection successful ($count posts fetched)!" },
+                                    onFailure = { err -> "Failed: ${err.message}" }
                                 )
                             }
                         },
@@ -250,7 +250,7 @@ fun SettingsScreen(
                         if (isTesting) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Text("Tester l'API")
+                            Text("Test API")
                         }
                     }
                 }
@@ -260,14 +260,14 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = if (status.startsWith("Échec")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            tint = if (status.startsWith("Failed")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = status,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (status.startsWith("Échec")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            color = if (status.startsWith("Failed")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -281,11 +281,11 @@ fun SettingsScreen(
                     if (isImportingFavorites) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Importation en cours...")
+                        Text("Importing...")
                     } else {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Importer mes favoris rule34.xxx", fontSize = 12.sp)
+                        Text("Import my rule34.xxx favorites", fontSize = 12.sp)
                     }
                 }
             }
@@ -293,9 +293,9 @@ fun SettingsScreen(
 
         // Optional Gelbooru API Key section
         item {
-            SettingsCard(title = "Clé API Gelbooru (optionnelle)", icon = Icons.Default.Key) {
+            SettingsCard(title = "Gelbooru API Key (Optional)", icon = Icons.Default.Key) {
                 Text(
-                    "Danbooru, e621 et Realbooru fonctionnent sans clé. Si tu utilises Gelbooru, tu peux renseigner ta clé gratuite ici.",
+                    "RedGIFs, Reddit, Danbooru, Yande.re, e621, Realbooru, and Paheal work without an API key. If you use Gelbooru, enter your free key below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -318,15 +318,15 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Enregistrer Gelbooru")
+                    Text("Save Gelbooru")
                 }
             }
         }
 
         // Section 2: Appearance & AMOLED Theme
         item {
-            SettingsCard(title = "Thème & Apparence Samsung", icon = Icons.Default.Palette) {
-                Text("Couleur d'accentuation", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsCard(title = "Theme & Appearance", icon = Icons.Default.Palette) {
+                Text("Accent Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -340,18 +340,18 @@ fun SettingsScreen(
                     }
                 }
                 ToggleRow(
-                    title = "Noir AMOLED pur (#000000)",
-                    subtitle = "Éteint complètement les pixels noirs sur l'écran OLED Samsung",
+                    title = "Pure AMOLED Black (#000000)",
+                    subtitle = "Turns off black pixels completely on OLED screens",
                     checked = settings.pureAmoledBlack,
                     onCheckedChange = onSetPureAmoledBlack
                 )
             }
         }
 
-        // Section 2: Display & Media
+        // Section 3: Display & Media
         item {
-            SettingsCard(title = "Affichage & Médias", icon = Icons.Default.Tune) {
-                Text("Mode d'affichage", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsCard(title = "Display & Media", icon = Icons.Default.Tune) {
+                Text("Layout Mode", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LayoutMode.entries.forEach { mode ->
                         FilterChip(
@@ -362,7 +362,7 @@ fun SettingsScreen(
                     }
                 }
 
-                Text("Colonnes en mode Grille", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Grid Columns", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(2, 3, 4).forEach { cols ->
                         FilterChip(
@@ -373,55 +373,55 @@ fun SettingsScreen(
                     }
                 }
 
-                Text("Score minimum par défaut", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Default Minimum Score", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0, 20, 50, 100).forEach { score ->
                         FilterChip(
                             selected = settings.defaultMinScore == score,
                             onClick = { onSetDefaultMinScore(score) },
-                            label = { Text(if (score == 0) "Tous" else "$score+") }
+                            label = { Text(if (score == 0) "All" else "$score+") }
                         )
                     }
                 }
 
                 ToggleRow(
-                    title = "Économie de données",
-                    subtitle = "Charge la version optimisée (Sample) avant le fichier HD",
+                    title = "Data Saver",
+                    subtitle = "Load optimized sample image before full HD file",
                     checked = settings.dataSaver,
                     onCheckedChange = onSetDataSaver
                 )
                 ToggleRow(
-                    title = "Lecture automatique des vidéos",
-                    subtitle = "Démarre les vidéos automatiquement dans la visionneuse",
+                    title = "Auto-Play Videos",
+                    subtitle = "Automatically start videos when opened in the viewer",
                     checked = settings.autoPlayVideos,
                     onCheckedChange = onSetAutoPlayVideos
                 )
                 ToggleRow(
-                    title = "Vidéos en muet par défaut",
-                    subtitle = "Coupe le son à l'ouverture d'une vidéo",
+                    title = "Mute Videos by Default",
+                    subtitle = "Start videos muted when opened",
                     checked = settings.muteVideosByDefault,
                     onCheckedChange = onSetMuteVideos
                 )
                 ToggleRow(
-                    title = "Navigation boutons Volume (+ / −)",
-                    subtitle = "Change de post, de Reel ou de page manga avec les boutons volume du Samsung",
+                    title = "Volume Button Navigation (+ / −)",
+                    subtitle = "Switch posts, Reels, or manga pages with hardware volume keys",
                     checked = settings.volumeButtonNav,
                     onCheckedChange = onSetVolumeButtonNav
                 )
                 ToggleRow(
-                    title = "Afficher le Mode Web",
-                    subtitle = "Affiche ou masque les boutons du navigateur Web intégré dans l'application",
+                    title = "Show Web Mode",
+                    subtitle = "Show or hide built-in web browser buttons across the app",
                     checked = settings.showWebMode,
                     onCheckedChange = onSetShowWebMode
                 )
             }
         }
 
-        // Section 3: Blacklist
+        // Section 4: Blacklist
         item {
-            SettingsCard(title = "Blacklist de tags", icon = Icons.Default.Close) {
+            SettingsCard(title = "Tag Blacklist", icon = Icons.Default.Close) {
                 Text(
-                    "Ces tags sont automatiquement masqués de tes recherches (sauf si tu les recherches explicitement).",
+                    "These tags are automatically hidden from searches unless explicitly searched.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -432,7 +432,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = blacklistInput,
                         onValueChange = { blacklistInput = it },
-                        placeholder = { Text("Ajouter un tag à masquer...") },
+                        placeholder = { Text("Add a tag to hide...") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -444,7 +444,7 @@ fun SettingsScreen(
                             }
                         }
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Ajouter", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Add, contentDescription = "Add", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 if (settings.blacklist.isNotEmpty()) {
@@ -458,7 +458,7 @@ fun SettingsScreen(
                                 onClick = { onRemoveBlacklistTag(tag) },
                                 label = { Text("-$tag", fontSize = 12.sp) },
                                 trailingIcon = {
-                                    Icon(Icons.Default.Close, contentDescription = "Retirer", modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
                                 }
                             )
                         }
@@ -467,53 +467,53 @@ fun SettingsScreen(
             }
         }
 
-        // Section 4: Privacy & Samsung features
+        // Section 5: Privacy & Security
         item {
-            SettingsCard(title = "Confidentialité & Samsung", icon = Icons.Default.Lock) {
+            SettingsCard(title = "Privacy & Security", icon = Icons.Default.Lock) {
                 ToggleRow(
-                    title = "Verrouillage biométrique / PIN",
-                    subtitle = "Demande ton empreinte digitale Samsung ou code à l'ouverture",
+                    title = "Biometric / Device Lock",
+                    subtitle = "Require fingerprint or device unlock on app launch",
                     checked = settings.biometricLock,
                     onCheckedChange = onSetBiometricLock
                 )
                 ToggleRow(
-                    title = "Écran discret (Apps récentes)",
-                    subtitle = "Masque l'aperçu de l'application dans le multitâche et bloque les captures",
+                    title = "Privacy Screen (Recent Apps)",
+                    subtitle = "Hide preview in recent apps switcher and block screenshots",
                     checked = settings.privacyScreen,
                     onCheckedChange = onSetPrivacyScreen
                 )
                 ToggleRow(
-                    title = "Téléchargements privés (.nomedia)",
-                    subtitle = "N'affiche pas les fichiers téléchargés dans la Galerie Samsung (visibles dans Bibliothèque → Hors-ligne)",
+                    title = "Private Downloads (.nomedia)",
+                    subtitle = "Hide downloaded files from system Gallery (still visible in Downloads tab)",
                     checked = settings.hideFromGallery,
                     onCheckedChange = onSetHideFromGallery
                 )
                 ToggleRow(
-                    title = "Icône discrète (« Notes »)",
-                    subtitle = "Remplace l'icône et le nom sur l'écran d'accueil Samsung par « Notes »",
+                    title = "Discreet Launcher Icon (\"Notes\")",
+                    subtitle = "Replace the home screen icon and name with \"Notes\"",
                     checked = settings.discreetIcon,
                     onCheckedChange = onSetDiscreetIcon
                 )
                 ToggleRow(
-                    title = "Geste Panique (Secouer le téléphone)",
-                    subtitle = "Secoue fermement ton Samsung pour verrouiller/masquer immédiatement l'application",
+                    title = "Panic Shake Gesture",
+                    subtitle = "Shake your phone firmly to immediately lock and hide the app",
                     checked = settings.panicShakeEnabled,
                     onCheckedChange = onSetPanicShake
                 )
                 ToggleRow(
-                    title = "Enregistrer l'historique",
-                    subtitle = "Conserve la liste des derniers posts consultés",
+                    title = "Record Viewing History",
+                    subtitle = "Keep a local list of recently viewed posts",
                     checked = settings.recordHistory,
                     onCheckedChange = onSetRecordHistory
                 )
 
                 Text(
-                    "Coffre-fort / Double PIN (optionnel)",
+                    "Double-PIN Vault (Optional)",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Définis un code PIN principal, et optionnellement un code leurre qui ouvre une session vide en mode SFW (Safe).",
+                    "Set a primary PIN, plus an optional decoy PIN that opens an empty SFW (Safe) session.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -521,14 +521,14 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = realPinInput,
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) realPinInput = it },
-                        label = { Text("PIN principal") },
+                        label = { Text("Primary PIN") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = decoyPinInput,
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) decoyPinInput = it },
-                        label = { Text("PIN leurre (Safe)") },
+                        label = { Text("Decoy PIN (Safe)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -538,16 +538,16 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(if (realPinInput.isBlank()) "Désactiver le code PIN" else "Enregistrer les codes PIN")
+                    Text(if (realPinInput.isBlank()) "Disable PIN Lock" else "Save PIN Codes")
                 }
             }
         }
 
         // GitHub Release Auto-Updater card
         item {
-            SettingsCard(title = "Mises à jour (GitHub)", icon = Icons.Default.SystemUpdate) {
+            SettingsCard(title = "App Updates (GitHub)", icon = Icons.Default.SystemUpdate) {
                 Text(
-                    text = "Version installée : v${BuildConfig.VERSION_NAME}",
+                    text = "Installed version: v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -569,18 +569,18 @@ fun SettingsScreen(
                     if (isCheckingUpdate) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Vérification...")
+                        Text("Checking...")
                     } else {
-                        Text("Vérifier les mises à jour sur GitHub")
+                        Text("Check for Updates on GitHub")
                     }
                 }
                 updateError?.let { err ->
-                    Text("Erreur : $err", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text("Error: $err", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
                 updateInfo?.let { info ->
                     if (info.isNewer) {
                         Text(
-                            text = "Nouvelle version disponible : ${info.tagName} !",
+                            text = "New version available: ${info.tagName}!",
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
@@ -597,11 +597,11 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Télécharger ${info.tagName} (APK)")
+                            Text("Download ${info.tagName} (APK)")
                         }
                     } else {
                         Text(
-                            text = "Tu es déjà sur la dernière version (${info.tagName}) !",
+                            text = "You are already on the latest version (${info.tagName})!",
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 12.sp
                         )
@@ -610,11 +610,11 @@ fun SettingsScreen(
             }
         }
 
-        // Section 5: Backup Export / Import
+        // Section 6: Backup Export / Import
         item {
-            SettingsCard(title = "Sauvegarde (Favoris & Collections)", icon = Icons.Default.Save) {
+            SettingsCard(title = "Backup (Favorites & Collections)", icon = Icons.Default.Save) {
                 Text(
-                    "Exporte tes favoris, collections, recherches sauvegardées et blacklist dans un fichier JSON pour ne rien perdre si tu changes de téléphone.",
+                    "Export your favorites, collections, saved searches, and blacklist to a JSON file so you never lose your data when switching devices.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -629,7 +629,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Exporter", fontSize = 12.sp)
+                        Text("Export", fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -638,22 +638,22 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Importer", fontSize = 12.sp)
+                        Text("Import", fontSize = 12.sp)
                     }
                 }
             }
         }
 
-        // Section 5: Cache & Storage
+        // Section 7: Cache & Storage
         item {
-            SettingsCard(title = "Stockage & Cache", icon = Icons.Default.DeleteSweep) {
+            SettingsCard(title = "Storage & Cache", icon = Icons.Default.DeleteSweep) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Cache des miniatures & images", style = MaterialTheme.typography.bodyMedium)
+                        Text("Thumbnails & media cache", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             text = formatFileSize(cacheSizeBytes),
                             style = MaterialTheme.typography.labelMedium,
@@ -661,7 +661,7 @@ fun SettingsScreen(
                         )
                     }
                     OutlinedButton(onClick = onClearCache) {
-                        Text("Vider le cache")
+                        Text("Clear Cache")
                     }
                 }
             }
@@ -720,9 +720,9 @@ private fun ToggleRow(
 }
 
 private fun formatFileSize(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes o"
+    if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
-    if (kb < 1024.0) return "%.1f Ko".format(kb)
+    if (kb < 1024.0) return "%.1f KB".format(kb)
     val mb = kb / 1024.0
-    return "%.1f Mo".format(mb)
+    return "%.1f MB".format(mb)
 }

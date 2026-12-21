@@ -162,11 +162,11 @@ fun ExploreScreen(
     if (showFollowedDialog) {
         AlertDialog(
             onDismissRequest = { showFollowedDialog = false },
-            title = { Text("Mes suivis (${followedCreators.size})") },
+            title = { Text("Following (${followedCreators.size})") },
             text = {
                 if (followedCreators.isEmpty()) {
                     Text(
-                        "Tu ne suis encore aucun artiste ou tag. Ouvre un post → Tags → touche un tag → « Suivre ».",
+                        "You aren't following any artists or tags yet. Open a post → Tags → tap a tag → \"Follow\".",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -196,7 +196,7 @@ fun ExploreScreen(
                                     onClick = { onDeleteFollowedCreator(creator.uniqueKey) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Ne plus suivre", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Delete, contentDescription = "Unfollow", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -204,7 +204,7 @@ fun ExploreScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showFollowedDialog = false }) { Text("Fermer") }
+                TextButton(onClick = { showFollowedDialog = false }) { Text("Close") }
             }
         )
     }
@@ -212,12 +212,12 @@ fun ExploreScreen(
     if (showAddSubDialog) {
         AlertDialog(
             onDismissRequest = { showAddSubDialog = false },
-            title = { Text("Ajouter un subreddit") },
+            title = { Text("Add a subreddit") },
             text = {
                 OutlinedTextField(
                     value = newSubInput,
                     onValueChange = { newSubInput = it },
-                    placeholder = { Text("Ex: hentai, nsfw_gif, rule34...") },
+                    placeholder = { Text("e.g. hentai, nsfw_gif, rule34...") },
                     prefix = { Text("r/") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -232,10 +232,10 @@ fun ExploreScreen(
                             showAddSubDialog = false
                         }
                     }
-                ) { Text("Ouvrir") }
+                ) { Text("Open") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddSubDialog = false }) { Text("Annuler") }
+                TextButton(onClick = { showAddSubDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -257,10 +257,10 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { selectedIds = emptySet() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Annuler", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Text(
-                        text = "${selectedIds.size} sélectionné(s)",
+                        text = "${selectedIds.size} selected",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
@@ -274,7 +274,7 @@ fun ExploreScreen(
                             }
                         }
                     ) {
-                        Icon(Icons.Default.SelectAll, contentDescription = "Tout sélectionner", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Default.SelectAll, contentDescription = "Select all", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     IconButton(
                         onClick = {
@@ -284,7 +284,7 @@ fun ExploreScreen(
                             selectedIds = emptySet()
                         }
                     ) {
-                        Icon(Icons.Default.Favorite, contentDescription = "Ajouter aux favoris", tint = Color(0xFFFF5C8A))
+                        Icon(Icons.Default.Favorite, contentDescription = "Add to favorites", tint = Color(0xFFFF5C8A))
                     }
                     IconButton(
                         onClick = {
@@ -294,7 +294,7 @@ fun ExploreScreen(
                             selectedIds = emptySet()
                         }
                     ) {
-                        Icon(Icons.Default.Download, contentDescription = "Télécharger la sélection", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Download, contentDescription = "Download selected", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -325,7 +325,7 @@ fun ExploreScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Rechercher",
+                            contentDescription = "Search",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -333,9 +333,9 @@ fun ExploreScreen(
                         Text(
                             text = state.displayQuery.ifBlank {
                                 when (settings.activeBooru) {
-                                    BooruSource.REDDIT -> "Rechercher dans r/${settings.activeSubreddit}..."
-                                    BooruSource.REDGIFS -> "Rechercher sur RedGIFs..."
-                                    else -> "Tags ${settings.activeBooru.shortLabel}..."
+                                    BooruSource.REDDIT -> "Search in r/${settings.activeSubreddit}..."
+                                    BooruSource.REDGIFS -> "Search on RedGIFs..."
+                                    else -> "Search ${settings.activeBooru.shortLabel} tags..."
                                 }
                             },
                             color = if (state.displayQuery.isBlank()) {
@@ -355,7 +355,7 @@ fun ExploreScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Effacer la recherche",
+                                    contentDescription = "Clear search",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -376,7 +376,7 @@ fun ExploreScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayCircle,
-                            contentDescription = "Mode Reels Vidéos",
+                            contentDescription = "Video Reels",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -398,7 +398,7 @@ fun ExploreScreen(
                             } else {
                                 Icons.Default.GridView
                             },
-                            contentDescription = "Changer la vue",
+                            contentDescription = "Toggle layout",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -417,7 +417,7 @@ fun ExploreScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = "Trier",
+                                contentDescription = "Sort",
                                 tint = if (state.sortMode != SortMode.RECENT) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -497,7 +497,7 @@ fun ExploreScreen(
                             {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Retirer",
+                                    contentDescription = "Remove",
                                     modifier = Modifier
                                         .size(14.dp)
                                         .clickable { onRemoveSubreddit(sub) }
@@ -538,7 +538,7 @@ fun ExploreScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                         },
-                        label = { Text("Pour toi", fontSize = 12.sp) }
+                        label = { Text("For You", fontSize = 12.sp) }
                     )
                 }
                 item {
@@ -552,14 +552,14 @@ fun ExploreScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                         },
-                        label = { Text("Suivis (${followedCreators.size})", fontSize = 12.sp) }
+                        label = { Text("Following (${followedCreators.size})", fontSize = 12.sp) }
                     )
                 }
                 item {
                     FilterChip(
                         selected = true,
                         onClick = { showSortMenu = true },
-                        label = { Text("Tri: ${state.sortMode.label}", fontSize = 12.sp) }
+                        label = { Text("Sort: ${state.sortMode.label}", fontSize = 12.sp) }
                     )
                 }
                 items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
@@ -608,7 +608,7 @@ fun ExploreScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.height(12.dp))
-                            Text("Chargement des posts...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Loading posts...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -630,7 +630,7 @@ fun ExploreScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = "Impossible de charger le flux",
+                                    text = "Unable to load feed",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -643,13 +643,13 @@ fun ExploreScreen(
                                     Button(onClick = onRefresh) {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Réessayer")
+                                        Text("Retry")
                                     }
                                     if (settings.showWebMode) {
                                         OutlinedButton(onClick = onOpenWebMode) {
                                             Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Mode Web")
+                                            Text("Web Mode")
                                         }
                                     }
                                 }
@@ -665,18 +665,18 @@ fun ExploreScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                "Aucun résultat trouvé",
+                                "No results found",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Essaie d'autres tags ou vérifie ta blacklist dans les paramètres.",
+                                "Try different tags or check your blacklist in Settings.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (state.queryTags.isNotEmpty()) {
                                 OutlinedButton(onClick = onClearSearch) {
-                                    Text("Réinitialiser la recherche")
+                                    Text("Reset search")
                                 }
                             }
                         }
@@ -835,7 +835,7 @@ fun PostsStaggeredGrid(
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     shape = CircleShape
                 ) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Retour en haut")
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Scroll to top")
                 }
             }
         }
@@ -889,7 +889,7 @@ fun PostGridCard(
             )
             Icon(
                 imageVector = Icons.Default.CheckCircle,
-                contentDescription = "Sélectionné",
+                contentDescription = "Selected",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -928,7 +928,7 @@ fun PostGridCard(
                     if (post.galleryUrls.size > 1) {
                         Icon(
                             imageVector = Icons.Default.Collections,
-                            contentDescription = "Galerie",
+                            contentDescription = "Gallery",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(12.dp)
                         )
@@ -936,7 +936,7 @@ fun PostGridCard(
                     } else if (post.mediaType == MediaType.VIDEO) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Vidéo",
+                            contentDescription = "Video",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(13.dp)
                         )
@@ -947,7 +947,7 @@ fun PostGridCard(
                     if (post.hasSound) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Avec son",
+                            contentDescription = "With sound",
                             tint = Color(0xFFFDE047),
                             modifier = Modifier.size(12.dp)
                         )
@@ -978,7 +978,7 @@ fun PostGridCard(
             if (isDownloaded) {
                 Icon(
                     imageVector = Icons.Default.DownloadDone,
-                    contentDescription = "Téléchargé",
+                    contentDescription = "Downloaded",
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(15.dp)
                 )
@@ -986,7 +986,7 @@ fun PostGridCard(
             if (isFavorite) {
                 Icon(
                     imageVector = Icons.Default.Favorite,
-                    contentDescription = "Favori",
+                    contentDescription = "Favorite",
                     tint = Color(0xFFFF5C8A),
                     modifier = Modifier.size(16.dp)
                 )
@@ -1087,7 +1087,7 @@ private fun PostsVerticalFeed(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "Lire la vidéo",
+                                            contentDescription = "Play video",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(34.dp)
                                         )
@@ -1108,14 +1108,14 @@ private fun PostsVerticalFeed(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         if (post.mediaType == MediaType.VIDEO) {
-                                            Text("VIDÉO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            Text("VIDEO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                         } else if (post.mediaType == MediaType.GIF) {
                                             Text("GIF", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                         }
                                         if (post.hasSound) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                                contentDescription = "Son",
+                                                contentDescription = "Sound",
                                                 tint = Color(0xFFFDE047),
                                                 modifier = Modifier.size(14.dp)
                                             )
@@ -1149,7 +1149,7 @@ private fun PostsVerticalFeed(
                             IconButton(onClick = { onToggleFavorite(post) }) {
                                 Icon(
                                     imageVector = if (isFav) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Favori",
+                                    contentDescription = "Favorite",
                                     tint = if (isFav) Color(0xFFFF5C8A) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -1163,7 +1163,7 @@ private fun PostsVerticalFeed(
                                 } else {
                                     Icon(
                                         imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                                        contentDescription = "Télécharger",
+                                        contentDescription = "Download",
                                         tint = if (isDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1204,7 +1204,7 @@ private fun PostsVerticalFeed(
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 shape = CircleShape
             ) {
-                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Retour en haut")
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Back to top")
             }
         }
     }
@@ -1250,12 +1250,12 @@ private fun ApiSetupPromptCard(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "Clé API Rule34 (100% gratuite)",
+                            text = "Rule34 API Key (100% Free)",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Aucun abonnement requis",
+                            text = "No subscription required",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1263,13 +1263,13 @@ private fun ApiSetupPromptCard(
                 }
 
                 Text(
-                    text = message ?: "rule34.xxx demande désormais un User ID + une clé API gratuits pour accéder à son API rapide.",
+                    text = message ?: "rule34.xxx now requires a free User ID + API Key to access its fast API.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Text(
-                    text = "1. Connecte-toi à ton compte gratuit rule34.xxx\n2. L'app récupère ta clé automatiquement en 1 clic\n3. Profite de la grille fluide, vidéos HD, favoris et téléchargements illimités !",
+                    text = "1. Sign in to your free rule34.xxx account\n2. The app auto-detects your key in 1 tap\n3. Enjoy fast browsing, HD videos, favorites, and unlimited downloads!",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1281,7 +1281,7 @@ private fun ApiSetupPromptCard(
                 ) {
                     Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Récupérer ma clé API (gratuit)")
+                    Text("Get Free API Key")
                 }
 
                 Row(
@@ -1296,7 +1296,7 @@ private fun ApiSetupPromptCard(
                         ) {
                             Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Mode Web", maxLines = 1)
+                            Text("Web Mode", maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -1306,7 +1306,7 @@ private fun ApiSetupPromptCard(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Réessayer", maxLines = 1)
+                        Text("Retry", maxLines = 1)
                     }
                 }
             }

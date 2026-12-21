@@ -245,8 +245,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Déverrouiller")
-            .setSubtitle("Utilise ton empreinte digitale ou ton code")
+            .setTitle("Unlock")
+            .setSubtitle("Use your fingerprint or device credentials")
             .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(info)
@@ -278,11 +278,11 @@ private fun VaultLockGate(
         ) {
             Icon(
                 imageVector = if (hasPin) Icons.Default.Lock else Icons.Default.Fingerprint,
-                contentDescription = "Verrouillé",
+                contentDescription = "Locked",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(62.dp)
             )
-            Text("Application verrouillée", style = MaterialTheme.typography.titleLarge)
+            Text("App Locked", style = MaterialTheme.typography.titleLarge)
 
             if (hasPin) {
                 OutlinedTextField(
@@ -293,7 +293,7 @@ private fun VaultLockGate(
                             wrongPin = false
                         }
                     },
-                    label = { Text("Code PIN") },
+                    label = { Text("PIN Code") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     isError = wrongPin,
@@ -302,7 +302,7 @@ private fun VaultLockGate(
                     modifier = Modifier.fillMaxWidth(0.75f)
                 )
                 if (wrongPin) {
-                    Text("Code PIN incorrect", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text("Incorrect PIN", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
                 Button(
                     onClick = {
@@ -314,7 +314,7 @@ private fun VaultLockGate(
                     modifier = Modifier.fillMaxWidth(0.75f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Déverrouiller")
+                    Text("Unlock")
                 }
             }
 
@@ -326,7 +326,7 @@ private fun VaultLockGate(
                 ) {
                     Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Empreinte digitale Samsung")
+                    Text("Biometric Unlock")
                 }
             }
         }
@@ -413,8 +413,8 @@ private fun R34BrowserRoot(
                                 }
                             }
                         },
-                        icon = { Icon(Icons.Default.Explore, contentDescription = "Explorer") },
-                        label = { Text("Explorer", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.Explore, contentDescription = "Explore") },
+                        label = { Text("Explore", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.DOUJINS,
@@ -426,8 +426,8 @@ private fun R34BrowserRoot(
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Mangas") },
-                        label = { Text("Mangas", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.AutoStories, contentDescription = "Manga") },
+                        label = { Text("Manga", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.LIBRARY,
@@ -438,8 +438,8 @@ private fun R34BrowserRoot(
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Favoris") },
-                        label = { Text("Favoris", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = "Favorites") },
+                        label = { Text("Favorites", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.DOWNLOADS,
@@ -451,8 +451,8 @@ private fun R34BrowserRoot(
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.Download, contentDescription = "Téléchargements") },
-                        label = { Text("Téléch.", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.Download, contentDescription = "Downloads") },
+                        label = { Text("Downloads", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.SETTINGS,
@@ -464,8 +464,8 @@ private fun R34BrowserRoot(
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "Réglages") },
-                        label = { Text("Réglages", fontSize = 11.sp) }
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                        label = { Text("Settings", fontSize = 11.sp) }
                     )
                 }
             }
@@ -682,7 +682,7 @@ private fun R34BrowserRoot(
                     gridColumns = settings.gridColumns,
                     onRefreshScan = { viewModel.syncExistingDownloads() },
                     onOpenMedia = { list, idx ->
-                        viewModel.openViewer(list, idx, "Téléchargements", fromExplore = false)
+                        viewModel.openViewer(list, idx, "Downloads", fromExplore = false)
                         navController.navigate(Routes.VIEWER)
                     },
                     onOpenOfflineDoujin = { entity ->

@@ -141,6 +141,6 @@ class BackupManager(
             settingsRepository.setBlacklist((currentBlacklist + payload.blacklist).distinct())
         }
 
-        "Importé : ${payload.favorites.size} favoris, ${payload.collections.size} collections, ${payload.savedSearches.size} recherches"
+        "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.savedSearches.size} saved searches"
     }
 }

@@ -56,7 +56,7 @@ class RedGifsApiClient(
                 throw IOException("RedGIFs auth HTTP ${res.code}")
             }
             val token = json.parseToJsonElement(body).jsonObject["token"]?.jsonPrimitive?.contentOrNull
-                ?: throw IOException("Token RedGIFs introuvable")
+                ?: throw IOException("RedGIFs token not found")
             cachedToken = token
             tokenFetchedAtMs = now
             token
@@ -83,7 +83,7 @@ class RedGifsApiClient(
                 return@withContext body
             }
         }
-        throw IOException("RedGIFs : échec d'authentification")
+        throw IOException("RedGIFs authentication failed")
     }
 
     suspend fun fetchPosts(

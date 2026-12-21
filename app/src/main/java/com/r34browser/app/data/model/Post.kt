@@ -32,16 +32,16 @@ enum class DoujinSource(val label: String, val baseUrl: String) {
 }
 
 enum class DoujinLanguage(val label: String, val nhentaiTag: String?, val hentaifoxSlug: String?, val ehentaiTag: String?) {
-    ALL("Toutes", null, null, null),
-    FRENCH("Français", "language:french", "french", "language:french"),
+    ALL("All", null, null, null),
     ENGLISH("English", "language:english", "english", "language:english"),
-    JAPANESE("日本語", "language:japanese", "japanese", "language:japanese")
+    FRENCH("French", "language:french", "french", "language:french"),
+    JAPANESE("Japanese", "language:japanese", "japanese", "language:japanese")
 }
 
 enum class ReadingMode(val label: String) {
-    WEBTOON("Scroll vertical"),
-    MANGA_RTL("Manga (D → G)"),
-    CLASSIC_LTR("Pages (G → D)")
+    WEBTOON("Vertical Scroll"),
+    MANGA_RTL("Manga (R → L)"),
+    CLASSIC_LTR("Pages (L → R)")
 }
 
 enum class MediaType {
@@ -51,11 +51,11 @@ enum class MediaType {
 }
 
 enum class TagCategory(val code: Int, val label: String, val sortOrder: Int) {
-    ARTIST(1, "Artiste", 0),
-    COPYRIGHT(3, "Série / Copyright", 1),
-    CHARACTER(4, "Personnage", 2),
+    ARTIST(1, "Artist", 0),
+    COPYRIGHT(3, "Series / Copyright", 1),
+    CHARACTER(4, "Character", 2),
     META(5, "Meta", 3),
-    GENERAL(0, "Général", 4);
+    GENERAL(0, "General", 4);
 
     companion object {
         fun fromCode(code: Int): TagCategory = entries.find { it.code == code } ?: GENERAL
@@ -70,28 +70,28 @@ enum class TagCategory(val code: Int, val label: String, val sortOrder: Int) {
 }
 
 enum class SortMode(val label: String, val tagModifier: String?) {
-    RECENT("Récents", null),
-    TOP_SCORE("Meilleur score", "sort:score:desc"),
-    MOST_UPDATED("Mis à jour", "sort:updated:desc"),
-    RANDOM("Aléatoire", "sort:random")
+    RECENT("Latest", null),
+    TOP_SCORE("Top Score", "sort:score:desc"),
+    MOST_UPDATED("Updated", "sort:updated:desc"),
+    RANDOM("Random", "sort:random")
 }
 
 enum class MediaFilter(val label: String, val tagModifier: String?) {
-    ALL("Tout", null),
+    ALL("All", null),
     IMAGES("Images", "-video -animated"),
-    VIDEOS("Vidéos", "video"),
-    ANIMATED("Animés / GIF", "animated")
+    VIDEOS("Videos", "video"),
+    ANIMATED("Animated / GIF", "animated")
 }
 
 enum class LayoutMode(val label: String) {
-    GRID("Grille"),
-    FEED("Feed vertical")
+    GRID("Grid"),
+    FEED("Vertical Feed")
 }
 
 enum class AccentTheme(val label: String) {
-    MINT("Menthe R34"),
-    GALAXY_BLUE("Bleu Galaxy"),
-    PURPLE("Violet"),
+    MINT("R34 Mint"),
+    GALAXY_BLUE("Galaxy Blue"),
+    PURPLE("Purple"),
     ROSE("Rose"),
     ORANGE("Orange")
 }

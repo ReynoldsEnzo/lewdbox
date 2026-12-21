@@ -61,10 +61,10 @@ class MediaDownloader(
             val request = Request.Builder().url(url).get().build()
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Téléchargement échoué (HTTP ${response.code})")
+                    throw IOException("Download failed (HTTP ${response.code})")
                 }
                 val bodyStream = response.body?.byteStream()
-                    ?: throw IOException("Réponse vide")
+                    ?: throw IOException("Empty response")
 
                 var savedUri: String
                 var savedPath = ""
@@ -81,7 +81,7 @@ class MediaDownloader(
                     }
                     savedUri = Uri.fromFile(outFile).toString()
                     savedPath = outFile.absolutePath
-                    message = "Enregistré en privé : ${outFile.name}"
+                    message = "Saved privately: ${outFile.name}"
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val isVideo = post.mediaType == MediaType.VIDEO
                     val collection = if (isVideo) {
@@ -104,12 +104,12 @@ class MediaDownloader(
 
                     val resolver = context.contentResolver
                     val uri = resolver.insert(collection, values)
-                        ?: throw IOException("Impossible de créer le fichier dans la Galerie")
+                        ?: throw IOException("Unable to create file in Gallery")
 
                     try {
                         resolver.openOutputStream(uri)?.use { output ->
                             fileSize = bodyStream.copyTo(output)
-                        } ?: throw IOException("Flux de sortie indisponible")
+                        } ?: throw IOException("Output stream unavailable")
 
                         values.clear()
                         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -120,7 +120,7 @@ class MediaDownloader(
                     }
 
                     savedUri = uri.toString()
-                    message = "Enregistré dans $relativePath/$fileName"
+                    message = "Saved to $relativePath/$fileName"
                 } else {
                     @Suppress("DEPRECATION")
                     val rootDir = Environment.getExternalStoragePublicDirectory(
@@ -134,7 +134,7 @@ class MediaDownloader(
                     }
                     savedUri = Uri.fromFile(outFile).toString()
                     savedPath = outFile.absolutePath
-                    message = "Enregistré : ${outFile.name}"
+                    message = "Saved: ${outFile.name}"
                 }
 
                 val entity = DownloadedMediaEntity(
@@ -352,7 +352,7 @@ class MediaDownloader(
                     return@runCatching Uri.parse(post.fileUrl) to mime
                 }
                 val file = File(post.source.removePrefix("file://"))
-                if (!file.exists()) throw IOException("Fichier local introuvable")
+                if (!file.exists()) throw IOException("Local file not found")
                 val mime = mimeTypeFromExtension(file.extension)
                 val uri = FileProvider.getUriForFile(context, authority, file)
                 uri to mime
@@ -371,8 +371,8 @@ class MediaDownloader(
                 if (!outFile.exists() || outFile.length() == 0L) {
                     val req = Request.Builder().url(url).get().build()
                     okHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) throw IOException("Téléchargement échoué (HTTP ${res.code})")
-                        val stream = res.body?.byteStream() ?: throw IOException("Flux vide")
+                        if (!res.isSuccessful) throw IOException("Download failed (HTTP ${res.code})")
+                        val stream = res.body?.byteStream() ?: throw IOException("Empty stream")
                         outFile.outputStream().use { stream.copyTo(it) }
                     }
                 }

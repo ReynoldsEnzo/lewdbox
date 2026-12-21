@@ -70,7 +70,7 @@ class DoujinApiClient(
         ) {
             throw CloudflareChallengeException(
                 targetUrl = targetUrl,
-                message = "Vérification Cloudflare demandée par le site. Touche le bouton ci-dessous pour la valider dans le navigateur intégré."
+                message = "Cloudflare verification required by the site. Tap below to verify in the built-in browser."
             )
         }
     }
@@ -475,7 +475,7 @@ class DoujinApiClient(
             val imgMatch = Regex("""<img[^>]*id="img"[^>]*src="(https?://[^"]+)"""", RegexOption.IGNORE_CASE).find(html)
                 ?: Regex("""src="(https?://[^"]+hath\.network/[^"]+)"""", RegexOption.IGNORE_CASE).find(html)
             val imgUrl = imgMatch?.groupValues?.getOrNull(1)?.let { decodeHtml(it) }
-                ?: throw IOException("Image E-Hentai introuvable")
+                ?: throw IOException("E-Hentai image not found")
             ehPageImageCache[pageUrl] = imgUrl
             imgUrl
         }

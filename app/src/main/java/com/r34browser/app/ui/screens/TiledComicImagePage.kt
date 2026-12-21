@@ -134,13 +134,13 @@ private suspend fun ensureComicFile(
             if (!target.exists() || target.length() == 0L) {
                 context.contentResolver.openInputStream(Uri.parse(post.fileUrl))?.use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
-                } ?: throw IOException("Fichier Galerie illisible")
+                } ?: throw IOException("Unable to read Gallery file")
             }
             onProgress(1f)
             return@withContext target
         }
         val local = File(post.source.removePrefix("file://"))
-        if (!local.exists()) throw IOException("Fichier local introuvable")
+        if (!local.exists()) throw IOException("Local file not found")
         return@withContext local
     }
 
@@ -165,7 +165,7 @@ private suspend fun ensureComicFile(
     val req = Request.Builder().url(post.fileUrl).get().build()
     okHttpClient.newCall(req).execute().use { res ->
         if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
-        val body = res.body ?: throw IOException("Réponse vide")
+        val body = res.body ?: throw IOException("Empty response")
         val total = body.contentLength()
         body.byteStream().use { input ->
             tmp.outputStream().use { output ->
@@ -287,7 +287,7 @@ fun TiledComicImagePage(
                 session = opened
             }
         } catch (e: Exception) {
-            loadError = e.message ?: "Erreur de téléchargement HD"
+            loadError = e.message ?: "HD download error"
         }
     }
 
@@ -324,10 +324,10 @@ fun TiledComicImagePage(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(24.dp)
                 ) {
-                    Text("Impossible de charger le comic en HD", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Unable to load HD comic", color = Color.White, fontWeight = FontWeight.Bold)
                     Text(loadError.orEmpty(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                     Button(onClick = { retryCounter++ }) {
-                        Text("Réessayer")
+                        Text("Retry")
                     }
                 }
             }
@@ -341,9 +341,9 @@ fun TiledComicImagePage(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Text(
                         text = if (downloadProgress > 0.01f) {
-                            "Chargement HD Comic (${(downloadProgress * 100).toInt()}%)..."
+                            "Loading HD Comic (${(downloadProgress * 100).toInt()}%)..."
                         } else {
-                            "Chargement HD Comic..."
+                            "Loading HD Comic..."
                         },
                         color = Color.White,
                         style = MaterialTheme.typography.bodyMedium

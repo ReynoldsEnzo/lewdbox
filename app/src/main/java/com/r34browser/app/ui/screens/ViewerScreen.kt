@@ -312,7 +312,7 @@ fun ViewerScreen(
                 pagerState.animateScrollToPage(next)
             } else {
                 slideshowIdx = 0
-                onShowMessage("Fin du diaporama")
+                onShowMessage("Slideshow finished")
             }
         }
     }
@@ -410,14 +410,14 @@ fun ViewerScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Retour",
+                        contentDescription = "Back",
                         tint = Color.White
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (currentPost.isLocalFile) {
-                            currentPost.tags.firstOrNull() ?: "Fichier local"
+                            currentPost.tags.firstOrNull() ?: "Local file"
                         } else {
                             "#${currentPost.id}  (${pagerState.currentPage + 1}/${posts.size})"
                         },
@@ -428,7 +428,7 @@ fun ViewerScreen(
                     )
                     Text(
                         text = if (currentPost.isLocalFile) {
-                            "Hors-ligne  •  ${pagerState.currentPage + 1}/${posts.size}"
+                            "Offline  •  ${pagerState.currentPage + 1}/${posts.size}"
                         } else {
                             "${currentPost.width}×${currentPost.height}  •  ★ ${currentPost.score}"
                         },
@@ -450,7 +450,7 @@ fun ViewerScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.ScreenRotation,
-                        contentDescription = "Rotation Paysage/Portrait",
+                        contentDescription = "Toggle Landscape/Portrait",
                         tint = if (isLandscapeLocked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f)
                     )
                 }
@@ -470,7 +470,7 @@ fun ViewerScreen(
                             slideshowIdx = (slideshowIdx + 1) % SLIDESHOW_SECONDS.size
                             val sec = SLIDESHOW_SECONDS[slideshowIdx]
                             onShowMessage(
-                                if (sec > 0) "Diaporama activé (${sec}s)" else "Diaporama arrêté"
+                                if (sec > 0) "Slideshow enabled (${sec}s)" else "Slideshow stopped"
                             )
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -478,7 +478,7 @@ fun ViewerScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Slideshow,
-                            contentDescription = "Diaporama",
+                            contentDescription = "Slideshow",
                             tint = if (slideshowIntervalSec > 0) MaterialTheme.colorScheme.primary else Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -501,13 +501,13 @@ fun ViewerScreen(
                             val next = !isComicActive
                             comicModeOverrides = comicModeOverrides + (currentPost.id to next)
                             onShowMessage(
-                                if (next) "Mode Comic HD activé (scroll vertical)" else "Mode Image standard"
+                                if (next) "HD Comic mode enabled (vertical scroll)" else "Standard image mode"
                             )
                         }
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoStories,
-                            contentDescription = "Mode Comic HD",
+                            contentDescription = "HD Comic Mode",
                             tint = if (isComicActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f)
                         )
                     }
@@ -517,7 +517,7 @@ fun ViewerScreen(
                     IconButton(onClick = { forceHd = !forceHd }) {
                         Icon(
                             imageVector = Icons.Default.Hd,
-                            contentDescription = "Basculer HD",
+                            contentDescription = "Toggle HD",
                             tint = if (forceHd) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.55f)
                         )
                     }
@@ -536,7 +536,7 @@ fun ViewerScreen(
                                 color = Color.White
                             )
                         } else {
-                            Icon(Icons.Default.Share, contentDescription = "Partager", tint = Color.White)
+                            Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
                         }
                     }
                     DropdownMenu(
@@ -544,7 +544,7 @@ fun ViewerScreen(
                         onDismissRequest = { showShareMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Partager le fichier (image / vidéo)") },
+                            text = { Text("Share media file (image / video)") },
                             onClick = {
                                 showShareMenu = false
                                 scope.launch {
@@ -557,27 +557,27 @@ fun ViewerScreen(
                                             putExtra(Intent.EXTRA_STREAM, uri)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        context.startActivity(Intent.createChooser(intent, "Partager le média"))
+                                        context.startActivity(Intent.createChooser(intent, "Share media"))
                                     }.onFailure { err ->
-                                        onShowMessage("Erreur partage : ${err.message}")
+                                        onShowMessage("Share error: ${err.message}")
                                     }
                                 }
                             }
                         )
                         if (!currentPost.isLocalFile) {
                             DropdownMenuItem(
-                                text = { Text("Partager le lien rule34.xxx") },
+                                text = { Text("Share web link") },
                                 onClick = {
                                     showShareMenu = false
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, currentPost.webUrl)
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Partager le lien"))
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share link"))
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Ouvrir dans le navigateur") },
+                                text = { Text("Open in browser") },
                                 onClick = {
                                     showShareMenu = false
                                     runCatching {
@@ -609,9 +609,9 @@ fun ViewerScreen(
                     TextButton(
                         onClick = { galleryPageIndex = (galleryPageIndex - 1).coerceAtLeast(0) },
                         enabled = galleryPageIndex > 0
-                    ) { Text("◀ Préc.", color = Color.White, fontSize = 12.sp) }
+                    ) { Text("◀ Prev", color = Color.White, fontSize = 12.sp) }
                     Text(
-                        text = "Galerie ${galleryPageIndex + 1} / ${currentPost.galleryUrls.size}",
+                        text = "Gallery ${galleryPageIndex + 1} / ${currentPost.galleryUrls.size}",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -619,7 +619,7 @@ fun ViewerScreen(
                     TextButton(
                         onClick = { galleryPageIndex = (galleryPageIndex + 1).coerceAtMost(currentPost.galleryUrls.lastIndex) },
                         enabled = galleryPageIndex < currentPost.galleryUrls.lastIndex
-                    ) { Text("Suiv. ▶", color = Color.White, fontSize = 12.sp) }
+                    ) { Text("Next ▶", color = Color.White, fontSize = 12.sp) }
                 }
             }
         }
@@ -651,7 +651,7 @@ fun ViewerScreen(
                 if (currentPost.isLocalFile) {
                     ViewerActionButton(
                         icon = Icons.Default.Delete,
-                        label = "Supprimer",
+                        label = "Delete",
                         tint = MaterialTheme.colorScheme.error,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -662,7 +662,7 @@ fun ViewerScreen(
                 } else {
                     ViewerActionButton(
                         icon = if (isFav) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                        label = if (isFav) "Aimé" else "Favori",
+                        label = if (isFav) "Liked" else "Favorite",
                         tint = if (isFav) Color(0xFFFF5C8A) else Color.White,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -696,14 +696,14 @@ fun ViewerScreen(
                         } else {
                             Icon(
                                 imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                                contentDescription = "Télécharger",
+                                contentDescription = "Download",
                                 tint = if (isDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = if (isDownloaded) "Téléchargé" else "Télécharger",
+                            text = if (isDownloaded) "Saved" else "Download",
                             color = Color.White,
                             fontSize = 11.sp
                         )
@@ -729,12 +729,12 @@ fun ViewerScreen(
 
         AlertDialog(
             onDismissRequest = { showCollectionDialog = false },
-            title = { Text("Ajouter à une collection") },
+            title = { Text("Add to Collection") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (collections.isEmpty()) {
                         Text(
-                            "Aucune collection créée. Crée-en une ci-dessous :",
+                            "No collections created yet. Create one below:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -765,7 +765,7 @@ fun ViewerScreen(
                         OutlinedTextField(
                             value = newColName,
                             onValueChange = { newColName = it },
-                            placeholder = { Text("Nouvelle collection...") },
+                            placeholder = { Text("New collection...") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -777,14 +777,14 @@ fun ViewerScreen(
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Créer")
+                            Icon(Icons.Default.Add, contentDescription = "Create")
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showCollectionDialog = false }) {
-                    Text("Fermer")
+                    Text("Close")
                 }
             }
         )
@@ -823,21 +823,21 @@ fun ViewerScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Score : ${currentPost.score}  •  ${currentPost.width}×${currentPost.height}  •  Type : ${currentPost.mediaType.name}" +
-                            if (currentPost.hasSound) "  •  Avec son" else "",
+                        text = "Score: ${currentPost.score}  •  ${currentPost.width}×${currentPost.height}  •  Type: ${currentPost.mediaType.name}" +
+                            if (currentPost.hasSound) "  •  Sound" else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     if (currentPost.owner.isNotBlank()) {
                         Text(
-                            text = "Posté par : ${currentPost.owner}",
+                            text = "Posted by: ${currentPost.owner}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (currentPost.source.isNotBlank()) {
                         Text(
-                            text = "Source : ${currentPost.source}",
+                            text = "Source: ${currentPost.source}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 2,
@@ -869,7 +869,7 @@ fun ViewerScreen(
                             ) {
                                 Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Série / Parent #${currentPost.parentId}", fontSize = 12.sp)
+                                Text("Series / Parent #${currentPost.parentId}", fontSize = 12.sp)
                             }
                         } else {
                             OutlinedButton(
@@ -881,7 +881,7 @@ fun ViewerScreen(
                             ) {
                                 Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Voir les variations liées", fontSize = 12.sp)
+                                Text("View related variations", fontSize = 12.sp)
                             }
                         }
                     }
@@ -891,7 +891,7 @@ fun ViewerScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Tags (${currentPost.tags.size}) — touche un tag pour agir",
+                        text = "Tags (${currentPost.tags.size}) — tap a tag for actions",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(6.dp))
@@ -937,7 +937,7 @@ fun ViewerScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Traductions / Notes Danbooru (${notes.size})",
+                            text = "Translations / Danbooru Notes (${notes.size})",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -962,7 +962,7 @@ fun ViewerScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Commentaires (${comments.size})",
+                        text = "Comments (${comments.size})",
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
@@ -981,7 +981,7 @@ fun ViewerScreen(
                 } else if (comments.isEmpty()) {
                     item {
                         Text(
-                            text = "Aucun commentaire pour ce post.",
+                            text = "No comments on this post.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(bottom = 16.dp)
@@ -1035,26 +1035,26 @@ fun ViewerScreen(
             title = { Text(tagAction) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TagActionOption(Icons.Default.Search, "Rechercher ce tag") {
+                    TagActionOption(Icons.Default.Search, "Search this tag") {
                         selectedTagForAction = null
                         showDetailsSheet = false
                         onSearchTag(tagAction)
                     }
-                    TagActionOption(Icons.Default.Add, "Ajouter à la recherche en cours") {
+                    TagActionOption(Icons.Default.Add, "Add to current search") {
                         selectedTagForAction = null
                         showDetailsSheet = false
                         onAddTagToSearch(tagAction)
                     }
-                    TagActionOption(Icons.Default.Remove, "Exclure de la recherche (-$tagAction)") {
+                    TagActionOption(Icons.Default.Remove, "Exclude from search (-$tagAction)") {
                         selectedTagForAction = null
                         showDetailsSheet = false
                         onAddTagToSearch("-$tagAction")
                     }
-                    TagActionOption(Icons.Default.PersonAdd, "Suivre ce tag / artiste") {
+                    TagActionOption(Icons.Default.PersonAdd, "Follow this tag / artist") {
                         selectedTagForAction = null
                         onFollowCreator(currentPost.booruSource, tagAction, tagAction)
                     }
-                    TagActionOption(Icons.Default.Block, "Ajouter à ma Blacklist globale") {
+                    TagActionOption(Icons.Default.Block, "Add to global blacklist") {
                         selectedTagForAction = null
                         onBlacklistTag(tagAction)
                     }
@@ -1062,7 +1062,7 @@ fun ViewerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { selectedTagForAction = null }) {
-                    Text("Fermer")
+                    Text("Close")
                 }
             }
         )
@@ -1257,7 +1257,7 @@ private fun ZoomableImagePage(
             },
             error = {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Erreur de chargement de l'image", color = Color.White)
+                    Text("Failed to load image", color = Color.White)
                 }
             },
             modifier = Modifier
@@ -1349,7 +1349,7 @@ private fun VideoPostPage(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                videoError = error.localizedMessage ?: "Erreur de lecture vidéo"
+                videoError = error.localizedMessage ?: "Video playback error"
             }
         }
         exoPlayer.addListener(listener)
@@ -1522,7 +1522,7 @@ private fun VideoPostPage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Impossible de lire la vidéo", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Unable to play video", color = Color.White, fontWeight = FontWeight.Bold)
                     Text(err, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                     Button(
                         onClick = {
@@ -1535,7 +1535,7 @@ private fun VideoPostPage(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Réessayer")
+                        Text("Retry")
                     }
                 }
             }
@@ -1589,7 +1589,7 @@ private fun VideoPostPage(
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "Lecture/Pause",
+                                contentDescription = "Play/Pause",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -1629,7 +1629,7 @@ private fun VideoPostPage(
                         ) {
                             Icon(
                                 imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Son",
+                                contentDescription = "Sound",
                                 tint = Color.White
                             )
                         }

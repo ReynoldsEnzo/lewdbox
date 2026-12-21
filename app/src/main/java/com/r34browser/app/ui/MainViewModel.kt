@@ -79,7 +79,7 @@ data class ExploreUiState(
 
 data class ReelsUiState(
     val videos: List<Post> = emptyList(),
-    val title: String = "Reels Vidéos",
+    val title: String = "Video Reels",
     val isCustomPlaylist: Boolean = false,
     val currentPage: Int = 0,
     val isLoading: Boolean = false,
@@ -112,7 +112,7 @@ data class DoujinReaderUiState(
 data class ViewerContext(
     val posts: List<Post> = emptyList(),
     val initialIndex: Int = 0,
-    val sourceTitle: String = "Explorer",
+    val sourceTitle: String = "Explore",
     val canLoadMoreFromExplore: Boolean = false
 )
 
@@ -409,7 +409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isRefreshing = false,
                         isLoadingMore = false,
-                        errorMessage = e.message ?: "Erreur réseau inconnue"
+                        errorMessage = e.message ?: "Unknown network error"
                     )
                 }
             }
@@ -441,7 +441,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(60)
             _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
             loadPosts(reset = true)
-            _snackbarEvents.tryEmit("Subreddit r/${subreddit.trim().removePrefix("r/")} ajouté")
+            _snackbarEvents.tryEmit("Added subreddit r/${subreddit.trim().removePrefix("r/")}")
         }
     }
 
@@ -534,7 +534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openReelsPlaylist(posts: List<Post>, title: String): Boolean {
         val videos = posts.filter { it.mediaType == MediaType.VIDEO }
         if (videos.isEmpty()) {
-            _snackbarEvents.tryEmit("Aucune vidéo dans cette liste")
+            _snackbarEvents.tryEmit("No videos in this list")
             return false
         }
         reelsFetchJob?.cancel()
@@ -552,7 +552,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadForYouRecommendations() {
         val favs = favorites.value
         if (favs.isEmpty()) {
-            _snackbarEvents.tryEmit("Ajoute quelques favoris d'abord pour générer ton flux « Pour toi » !")
+            _snackbarEvents.tryEmit("Add a few favorites first to generate your \"For You\" feed!")
             return
         }
         val stopWords = setOf(
@@ -571,11 +571,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val topTags = tagFreq.entries.sortedByDescending { it.value }.take(6).map { it.key }
         if (topTags.isEmpty()) {
-            _snackbarEvents.tryEmit("Pas assez de tags variés dans tes favoris.")
+            _snackbarEvents.tryEmit("Not enough diverse tags in your favorites yet.")
             return
         }
         val chosen = topTags.shuffled().first()
-        _snackbarEvents.tryEmit("Pour toi : découverte autour de « $chosen »")
+        _snackbarEvents.tryEmit("For You: exploring \"$chosen\"")
         applySearchTags(listOf(chosen))
     }
 
@@ -587,7 +587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val exists = followedCreators.value.any { it.uniqueKey == key }
             if (exists) {
                 dao.deleteFollowedCreator(key)
-                _snackbarEvents.tryEmit("Ne suit plus « $label »")
+                _snackbarEvents.tryEmit("Unfollowed \"$label\"")
             } else {
                 dao.upsertFollowedCreator(
                     FollowedCreatorEntity(
@@ -597,7 +597,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         label = label.ifBlank { cleanQuery }
                     )
                 )
-                _snackbarEvents.tryEmit("Suivi ajouté : « $label »")
+                _snackbarEvents.tryEmit("Now following \"$label\"")
             }
         }
     }
@@ -696,7 +696,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isRefreshing = false,
                         isLoadingMore = false,
-                        errorMessage = e.message ?: "Erreur chargement mangas"
+                        errorMessage = e.message ?: "Failed to load mangas"
                     )
                 }
             }
@@ -766,7 +766,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 _doujinReaderState.update {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "Erreur ouverture manga")
+                    it.copy(isLoading = false, errorMessage = e.message ?: "Failed to open manga")
                 }
             }
         }
@@ -800,10 +800,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (doujinFavoriteKeys.value.contains(summary.uniqueKey)) {
                 dao.deleteDoujinFavorite(summary.uniqueKey)
-                _snackbarEvents.tryEmit("Manga retiré des favoris")
+                _snackbarEvents.tryEmit("Removed manga from favorites")
             } else {
                 dao.upsertDoujinFavorite(summary.toFavoriteEntity())
-                _snackbarEvents.tryEmit("Manga ajouté aux favoris")
+                _snackbarEvents.tryEmit("Added manga to favorites")
             }
         }
     }
@@ -813,7 +813,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeDownloadTasks.value.containsKey(key)) return
 
         viewModelScope.launch {
-            _snackbarEvents.tryEmit("Téléchargement de « ${detail.summary.title.take(28)} »...")
+            _snackbarEvents.tryEmit("Downloading \"${detail.summary.title.take(28)}\"...")
             _activeDownloadTasks.update {
                 it + (key to DownloadTaskProgress(key, detail.summary.title.take(36), 0, detail.pages.size))
             }
@@ -826,9 +826,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             res.onSuccess { entity ->
                 dao.upsertDownloadedDoujin(entity)
-                _snackbarEvents.tryEmit("Manga téléchargé hors-ligne (${entity.pageCount} pages) !")
+                _snackbarEvents.tryEmit("Downloaded manga offline (${entity.pageCount} pages)!")
             }.onFailure { err ->
-                _snackbarEvents.tryEmit("Erreur téléchargement manga : ${err.message}")
+                _snackbarEvents.tryEmit("Manga download error: ${err.message}")
             }
         }
     }
@@ -837,7 +837,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             downloader.deleteOfflineDoujin(entity)
             dao.deleteDownloadedDoujin(entity.uniqueKey)
-            _snackbarEvents.tryEmit("Manga hors-ligne supprimé")
+            _snackbarEvents.tryEmit("Deleted offline manga")
         }
     }
 
@@ -979,10 +979,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val isFav = favoriteIds.value.contains(post.id)
             if (isFav) {
                 dao.deleteFavorite(post.id)
-                _snackbarEvents.tryEmit("Retiré des favoris")
+                _snackbarEvents.tryEmit("Removed from favorites")
             } else {
                 dao.upsertFavorite(post.toFavoriteEntity())
-                _snackbarEvents.tryEmit("Ajouté aux favoris")
+                _snackbarEvents.tryEmit("Added to favorites")
             }
         }
     }
@@ -991,7 +991,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val valid = posts.filterNot { it.isLocalFile }
             valid.forEach { dao.upsertFavorite(it.toFavoriteEntity()) }
-            _snackbarEvents.tryEmit("${valid.size} post(s) ajouté(s) aux favoris")
+            _snackbarEvents.tryEmit("Added ${valid.size} post(s) to favorites")
         }
     }
 
@@ -1005,7 +1005,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dao.upsertDownloadedMedia(outcome.entity)
                 _snackbarEvents.tryEmit(outcome.message)
             }.onFailure { err ->
-                _snackbarEvents.tryEmit("Erreur téléchargement : ${err.message}")
+                _snackbarEvents.tryEmit("Download error: ${err.message}")
             }
         }
     }
@@ -1015,9 +1015,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (targets.isEmpty()) return
         val batchKey = "batch_${System.currentTimeMillis()}"
         viewModelScope.launch {
-            _snackbarEvents.tryEmit("Téléchargement de ${targets.size} fichier(s)...")
+            _snackbarEvents.tryEmit("Downloading ${targets.size} file(s)...")
             _activeDownloadTasks.update {
-                it + (batchKey to DownloadTaskProgress(batchKey, "Lot de ${targets.size} fichiers", 0, targets.size))
+                it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", 0, targets.size))
             }
             var okCount = 0
             targets.forEachIndexed { idx, post ->
@@ -1029,11 +1029,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     okCount++
                 }
                 _activeDownloadTasks.update {
-                    it + (batchKey to DownloadTaskProgress(batchKey, "Lot de ${targets.size} fichiers", idx + 1, targets.size))
+                    it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", idx + 1, targets.size))
                 }
             }
             _activeDownloadTasks.update { it - batchKey }
-            _snackbarEvents.tryEmit("$okCount / ${targets.size} fichier(s) téléchargé(s)")
+            _snackbarEvents.tryEmit("Downloaded $okCount / ${targets.size} file(s)")
         }
     }
 
@@ -1055,12 +1055,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (entity != null) {
                 downloader.deleteDownloadedMedia(entity)
                 dao.deleteDownloadedMedia(post.id)
-                _snackbarEvents.tryEmit("Fichier supprimé")
+                _snackbarEvents.tryEmit("File deleted")
             } else if (post.isLocalFile) {
                 val f = File(post.source.removePrefix("file://"))
                 if (f.exists()) f.delete()
                 dao.deleteDownloadedMedia(post.id)
-                _snackbarEvents.tryEmit("Fichier supprimé")
+                _snackbarEvents.tryEmit("File deleted")
             }
         }
     }
@@ -1070,14 +1070,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isBlank()) return
         viewModelScope.launch {
             dao.insertCollection(CollectionEntity(name = clean))
-            _snackbarEvents.tryEmit("Collection \"$clean\" créée")
+            _snackbarEvents.tryEmit("Created collection \"$clean\"")
         }
     }
 
     fun deleteCollection(collectionId: Long) {
         viewModelScope.launch {
             dao.deleteCollection(collectionId)
-            _snackbarEvents.tryEmit("Collection supprimée")
+            _snackbarEvents.tryEmit("Collection deleted")
         }
     }
 
@@ -1104,7 +1104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (q.isBlank()) return
         viewModelScope.launch {
             dao.insertSavedSearch(SavedSearchEntity(label = label.ifBlank { q }, query = q))
-            _snackbarEvents.tryEmit("Recherche sauvegardée")
+            _snackbarEvents.tryEmit("Search saved")
         }
     }
 
@@ -1112,11 +1112,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSearchHistoryItem(query: String) = viewModelScope.launch { dao.deleteSearchHistoryItem(query) }
     fun clearSearchHistory() = viewModelScope.launch {
         dao.clearSearchHistory()
-        _snackbarEvents.tryEmit("Historique de recherche effacé")
+        _snackbarEvents.tryEmit("Search history cleared")
     }
     fun clearViewHistory() = viewModelScope.launch {
         dao.clearViewHistory()
-        _snackbarEvents.tryEmit("Historique de navigation effacé")
+        _snackbarEvents.tryEmit("Viewing history cleared")
     }
 
     suspend fun prepareShareableMedia(post: Post): Result<Pair<Uri, String>> =
@@ -1126,14 +1126,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentSettings = settings.value
         val uid = currentSettings.userId.trim()
         if (uid.isBlank() || currentSettings.apiKey.isBlank()) {
-            _snackbarEvents.tryEmit("Configure d'abord ton User ID et ta clé API dans Réglages.")
+            _snackbarEvents.tryEmit("Configure your User ID and API key in Settings first.")
             return
         }
         if (_isImportingFavorites.value) return
 
         viewModelScope.launch {
             _isImportingFavorites.value = true
-            _snackbarEvents.tryEmit("Importation des favoris du compte #$uid...")
+            _snackbarEvents.tryEmit("Importing favorites from account #$uid...")
             var totalImported = 0
             try {
                 for (page in 0 until 4) {
@@ -1150,11 +1150,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (batch.size < 100) break
                 }
                 _snackbarEvents.tryEmit(
-                    if (totalImported > 0) "$totalImported favori(s) importé(s) depuis rule34.xxx !"
-                    else "Aucun favori public trouvé sur le compte #$uid."
+                    if (totalImported > 0) "Imported $totalImported favorite(s) from rule34.xxx!"
+                    else "No public favorites found on account #$uid."
                 )
             } catch (e: Exception) {
-                _snackbarEvents.tryEmit("Erreur import favoris : ${e.message}")
+                _snackbarEvents.tryEmit("Favorites import error: ${e.message}")
             } finally {
                 _isImportingFavorites.value = false
             }
@@ -1169,12 +1169,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     app.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(jsonString.toByteArray(Charsets.UTF_8))
-                    } ?: error("Impossible d'écrire dans le fichier")
+                    } ?: error("Unable to write to file")
                 }
             }.onSuccess {
-                _snackbarEvents.tryEmit("Sauvegarde exportée avec succès !")
+                _snackbarEvents.tryEmit("Backup exported successfully!")
             }.onFailure { err ->
-                _snackbarEvents.tryEmit("Erreur export : ${err.message}")
+                _snackbarEvents.tryEmit("Export error: ${err.message}")
             }
         }
     }
@@ -1184,14 +1184,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val content = withContext(Dispatchers.IO) {
                     app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                        ?: error("Fichier illisible")
+                        ?: error("Unable to read file")
                 }
                 backupManager.importFromJson(content).getOrThrow()
             }.onSuccess { summary ->
                 _snackbarEvents.tryEmit(summary)
                 loadPosts(reset = true)
             }.onFailure { err ->
-                _snackbarEvents.tryEmit("Erreur import : ${err.message}")
+                _snackbarEvents.tryEmit("Import error: ${err.message}")
             }
         }
     }
@@ -1200,7 +1200,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveApiCredentials(userId: String, apiKey: String, reloadAfter: Boolean = true) {
         viewModelScope.launch {
             settingsRepo.setApiCredentials(userId, apiKey)
-            _snackbarEvents.tryEmit("Identifiants Rule34 enregistrés")
+            _snackbarEvents.tryEmit("Rule34 credentials saved")
             if (reloadAfter) {
                 delay(120)
                 loadPosts(reset = true)
@@ -1211,7 +1211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveGelbooruCredentials(userId: String, apiKey: String) {
         viewModelScope.launch {
             settingsRepo.setGelbooruCredentials(userId, apiKey)
-            _snackbarEvents.tryEmit("Identifiants Gelbooru enregistrés")
+            _snackbarEvents.tryEmit("Gelbooru credentials saved")
             if (settings.value.activeBooru == BooruSource.GELBOORU) {
                 delay(100)
                 loadPosts(reset = true)
@@ -1225,7 +1225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addBlacklistTag(tag: String) {
         viewModelScope.launch {
             settingsRepo.addBlacklistTag(tag)
-            _snackbarEvents.tryEmit("Tag \"$tag\" ajouté à la blacklist")
+            _snackbarEvents.tryEmit("Added \"$tag\" to blacklist")
             delay(100)
             loadPosts(reset = true)
         }
@@ -1254,7 +1254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setVaultPins(realPin: String, decoyPin: String) = viewModelScope.launch {
         settingsRepo.setVaultPins(realPin, decoyPin)
         _snackbarEvents.tryEmit(
-            if (realPin.isBlank()) "Code PIN désactivé" else "Codes PIN enregistrés"
+            if (realPin.isBlank()) "PIN lock disabled" else "PIN codes saved"
         )
     }
     fun setAccentTheme(theme: AccentTheme) = viewModelScope.launch { settingsRepo.setAccentTheme(theme) }
@@ -1278,8 +1278,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 PackageManager.DONT_KILL_APP
             )
             _snackbarEvents.tryEmit(
-                if (enabled) "Icône discrète « Notes » activée (le lanceur Samsung met 2-3s à se rafraîchir)"
-                else "Icône « R34 Browser » restaurée"
+                if (enabled) "Discreet \"Notes\" icon enabled (launcher may take 2-3s to refresh)"
+                else "Restored \"R34 Browser\" icon"
             )
         }
     }
@@ -1314,7 +1314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 File(app.cacheDir, "shared_media").deleteRecursively()
             }
             refreshCacheSize()
-            _snackbarEvents.tryEmit("Cache média vidé")
+            _snackbarEvents.tryEmit("Media cache cleared")
         }
     }
 

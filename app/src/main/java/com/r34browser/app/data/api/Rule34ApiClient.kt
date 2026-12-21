@@ -156,9 +156,9 @@ class Rule34ApiClient(
             val body = response.body?.string().orEmpty().trim()
             if (!response.isSuccessful) {
                 if (response.code == 401 || response.code == 403 || body.contains("Missing authentication", ignoreCase = true)) {
-                    throw MissingAuthException("Authentification API Rule34 requise (clé gratuite).")
+                    throw MissingAuthException("Rule34 API authentication required (free API key).")
                 }
-                throw IOException("Erreur serveur HTTP ${response.code}")
+                throw IOException("Server error HTTP ${response.code}")
             }
 
             if (body.isBlank() || body == "[]") {
@@ -169,7 +169,7 @@ class Rule34ApiClient(
                 (body.contains("api_key", ignoreCase = true) && !body.startsWith("["))
             ) {
                 throw MissingAuthException(
-                    "L'API Rule34 demande ton User ID et ta clé API (gratuits sur rule34.xxx)."
+                    "The Rule34 API requires your free User ID and API Key from rule34.xxx."
                 )
             }
 
@@ -177,9 +177,9 @@ class Rule34ApiClient(
                 json.parseToJsonElement(body)
             } catch (e: Exception) {
                 if (body.startsWith("<")) {
-                    throw IOException("Réponse inattendue du serveur (HTML/XML). Vérifie ta connexion ou ta clé API.")
+                    throw IOException("Unexpected server response (HTML/XML). Check your connection or API key.")
                 }
-                throw IOException("Impossible de lire la réponse API : ${e.message}")
+                throw IOException("Failed to parse API response: ${e.message}")
             }
 
             if (element is JsonPrimitive) {
@@ -187,13 +187,13 @@ class Rule34ApiClient(
                 if (msg.contains("auth", ignoreCase = true) || msg.contains("key", ignoreCase = true)) {
                     throw MissingAuthException(msg)
                 }
-                throw IOException(msg.ifBlank { "Réponse API invalide" })
+                throw IOException(msg.ifBlank { "Invalid API response" })
             }
 
             if (element is JsonObject) {
                 val msg = element["message"]?.jsonPrimitive?.contentOrNull
                     ?: element["error"]?.jsonPrimitive?.contentOrNull
-                    ?: "Réponse API inattendue"
+                    ?: "Unexpected API response"
                 if (msg.contains("auth", ignoreCase = true) || msg.contains("key", ignoreCase = true)) {
                     throw MissingAuthException(msg)
                 }
@@ -582,7 +582,7 @@ class Rule34ApiClient(
             val body = res.body?.string().orEmpty().trim()
             if (!res.isSuccessful) {
                 if (res.code == 401 || res.code == 403) {
-                    throw IOException("Gelbooru demande une clé API gratuite (à configurer dans Réglages).")
+                    throw IOException("Gelbooru requires a free API key (configure it in Settings).")
                 }
                 throw IOException("Gelbooru HTTP ${res.code}")
             }
@@ -830,7 +830,7 @@ class Rule34ApiClient(
                 val obj = el.jsonObject
                 val id = obj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
                 val postId = obj["post_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
-                val creator = obj["creator"]?.jsonPrimitive?.contentOrNull ?: "Anonyme"
+                val creator = obj["creator"]?.jsonPrimitive?.contentOrNull ?: "Anonymous"
                 val createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull ?: ""
                 val text = obj["body"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (text.isBlank()) null else PostComment(id, postId, creator, createdAt, text)
@@ -851,7 +851,7 @@ class Rule34ApiClient(
                 if (eventType == XmlPullParser.START_TAG && parser.name == "comment") {
                     val id = parser.getAttributeValue(null, "id")?.toLongOrNull() ?: 0L
                     val postId = parser.getAttributeValue(null, "post_id")?.toLongOrNull() ?: 0L
-                    val creator = parser.getAttributeValue(null, "creator").orEmpty().ifBlank { "Anonyme" }
+                    val creator = parser.getAttributeValue(null, "creator").orEmpty().ifBlank { "Anonymous" }
                     val createdAt = parser.getAttributeValue(null, "created_at").orEmpty()
                     val text = parser.getAttributeValue(null, "body").orEmpty()
                     if (text.isNotBlank()) {

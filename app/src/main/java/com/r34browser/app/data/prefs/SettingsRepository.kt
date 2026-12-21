@@ -41,7 +41,7 @@ data class AppSettings(
         "ecchi"
     ),
     val activeDoujinSource: DoujinSource = DoujinSource.HENTAIFOX,
-    val doujinLanguage: DoujinLanguage = DoujinLanguage.FRENCH,
+    val doujinLanguage: DoujinLanguage = DoujinLanguage.ALL,
     val readingMode: ReadingMode = ReadingMode.WEBTOON,
     val blacklist: List<String> = listOf("ai_generated", "scat", "gore"),
     val gridColumns: Int = 2,
@@ -124,8 +124,8 @@ class SettingsRepository(private val context: Context) {
         }
         val activeDoujinSource = DoujinSource.fromName(prefs[Keys.ACTIVE_DOUJIN_SOURCE])
         val doujinLanguage = runCatching {
-            DoujinLanguage.valueOf(prefs[Keys.DOUJIN_LANGUAGE] ?: DoujinLanguage.FRENCH.name)
-        }.getOrDefault(DoujinLanguage.FRENCH)
+            DoujinLanguage.valueOf(prefs[Keys.DOUJIN_LANGUAGE] ?: DoujinLanguage.ALL.name)
+        }.getOrDefault(DoujinLanguage.ALL)
         val readingMode = runCatching {
             ReadingMode.valueOf(prefs[Keys.READING_MODE] ?: ReadingMode.WEBTOON.name)
         }.getOrDefault(ReadingMode.WEBTOON)
