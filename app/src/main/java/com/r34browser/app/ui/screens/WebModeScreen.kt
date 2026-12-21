@@ -302,9 +302,9 @@ fun WebModeScreen(
                                     host.endsWith("gelbooru.com") ||
                                     host.endsWith("danbooru.donmai.us") ||
                                     host.endsWith("yande.re") ||
+                                    host.endsWith("konachan.com") ||
                                     host.endsWith("e621.net") ||
-                                    host.endsWith("realbooru.com") ||
-                                    host.endsWith("rule34.paheal.net") ||
+                                    host.endsWith("xbooru.com") ||
                                     host.endsWith("kemono.cr") ||
                                     host.endsWith("kemono.su") ||
                                     host.endsWith("coomer.st") ||

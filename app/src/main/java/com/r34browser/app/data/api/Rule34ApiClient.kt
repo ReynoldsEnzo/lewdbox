@@ -47,10 +47,10 @@ object NetworkConfig {
         host.contains("reddit.com") || host.contains("redd.it") -> "https://www.reddit.com/"
         host.contains("donmai.us") || host.contains("danbooru") -> "https://danbooru.donmai.us/"
         host.contains("yande.re") -> "https://yande.re/"
-        host.contains("paheal.net") -> "https://rule34.paheal.net/"
+        host.contains("konachan.com") -> "https://konachan.com/"
         host.contains("e621.net") -> "https://e621.net/"
+        host.contains("xbooru.com") -> "https://xbooru.com/"
         host.contains("gelbooru.com") -> "https://gelbooru.com/"
-        host.contains("realbooru.com") -> "https://realbooru.com/"
         host.contains("nhentai.net") -> "https://nhentai.net/"
         host.contains("hentaifox.com") -> "https://hentaifox.com/"
         host.contains("imhentai.xxx") -> "https://imhentai.xxx/"
@@ -73,7 +73,7 @@ object NetworkConfig {
                 val host = original.url.host.lowercase()
                 val ua = when {
                     original.header("User-Agent") != null -> original.header("User-Agent")!!
-                    host.contains("e621.net") -> E621_USER_AGENT
+                    host.contains("e621.net") || host.contains("donmai.us") || host.contains("danbooru") -> E621_USER_AGENT
                     host.contains("reddit.com") -> REDDIT_USER_AGENT
                     else -> USER_AGENT
                 }
@@ -121,11 +121,11 @@ class Rule34ApiClient(
     ): List<Post> = when (source) {
         BooruSource.RULE34 -> fetchPosts(tags, page, limit, r34UserId, r34ApiKey)
         BooruSource.DANBOORU -> fetchDanbooruPosts(tags, page, limit)
-        BooruSource.YANDERE -> fetchYanderePosts(tags, page, limit)
+        BooruSource.YANDERE -> fetchMoebooruPosts("https://yande.re/post.json", BooruSource.YANDERE, tags, page, limit)
+        BooruSource.KONACHAN -> fetchMoebooruPosts("https://konachan.com/post.json", BooruSource.KONACHAN, tags, page, limit)
         BooruSource.E621 -> fetchE621Posts(tags, page, limit)
+        BooruSource.XBOORU -> fetchXbooruPosts(tags, page, limit)
         BooruSource.GELBOORU -> fetchGelbooruPosts(tags, page, limit, gelbooruUserId, gelbooruApiKey)
-        BooruSource.REALBOORU -> fetchRealbooruPosts(tags, page, limit)
-        BooruSource.PAHEAL -> fetchPahealPosts(tags, page, limit)
         BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER -> emptyList()
     }
 
@@ -213,7 +213,9 @@ class Rule34ApiClient(
         }
     }
 
-    private suspend fun fetchYanderePosts(
+    private suspend fun fetchMoebooruPosts(
+        endpoint: String,
+        source: BooruSource,
         tags: String,
         page: Int,
         limit: Int
@@ -230,7 +232,7 @@ class Rule34ApiClient(
             }
             .joinToString(" ")
 
-        val urlBuilder = "https://yande.re/post.json".toHttpUrl().newBuilder()
+        val urlBuilder = endpoint.toHttpUrl().newBuilder()
             .addQueryParameter("page", (page + 1).toString())
             .addQueryParameter("limit", limit.coerceAtMost(100).toString())
         if (mapped.isNotBlank()) urlBuilder.addQueryParameter("tags", mapped)
@@ -238,7 +240,7 @@ class Rule34ApiClient(
         val req = Request.Builder().url(urlBuilder.build()).get().build()
         okHttpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty().trim()
-            if (!res.isSuccessful) throw IOException("Yande.re HTTP ${res.code}")
+            if (!res.isSuccessful) throw IOException("${source.label} HTTP ${res.code}")
             if (!body.startsWith("[")) return@withContext emptyList()
             json.parseToJsonElement(body).jsonArray.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -259,72 +261,9 @@ class Rule34ApiClient(
                     tags = obj["tags"]?.jsonPrimitive?.contentOrNull.orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() },
                     source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     parentId = obj["parent_id"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    booruSource = BooruSource.YANDERE
+                    booruSource = source
                 )
             }
-        }
-    }
-
-    private suspend fun fetchPahealPosts(
-        tags: String,
-        page: Int,
-        limit: Int
-    ): List<Post> = withContext(Dispatchers.IO) {
-        val cleanTags = tags.trim().split(Regex("\\s+"))
-            .filter { it.isNotBlank() && !it.startsWith("sort:") && !it.startsWith("score:") }
-            .joinToString(" ")
-
-        val urlBuilder = "https://rule34.paheal.net/api/danbooru/find_posts/index.xml".toHttpUrl().newBuilder()
-            .addQueryParameter("limit", limit.coerceAtMost(50).toString())
-            .addQueryParameter("pid", page.toString())
-        if (cleanTags.isNotBlank()) urlBuilder.addQueryParameter("tags", cleanTags)
-
-        val req = Request.Builder().url(urlBuilder.build()).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val xml = res.body?.string().orEmpty().trim()
-            if (!res.isSuccessful) throw IOException("Paheal HTTP ${res.code}")
-            if (!xml.startsWith("<")) return@withContext emptyList()
-            val list = mutableListOf<Post>()
-            try {
-                val parser = Xml.newPullParser()
-                parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-                parser.setInput(StringReader(xml))
-                var ev = parser.eventType
-                while (ev != XmlPullParser.END_DOCUMENT) {
-                    if (ev == XmlPullParser.START_TAG && parser.name == "tag") {
-                        val id = parser.getAttributeValue(null, "id")?.toLongOrNull() ?: 0L
-                        val fileUrl = parser.getAttributeValue(null, "file_url").orEmpty()
-                        val previewUrl = parser.getAttributeValue(null, "preview_url").orEmpty().ifBlank { fileUrl }
-                        val w = parser.getAttributeValue(null, "width")?.toIntOrNull() ?: 0
-                        val h = parser.getAttributeValue(null, "height")?.toIntOrNull() ?: 0
-                        val score = parser.getAttributeValue(null, "score")?.toIntOrNull() ?: 0
-                        val rawTags = parser.getAttributeValue(null, "tags").orEmpty()
-                        val author = parser.getAttributeValue(null, "author").orEmpty()
-                        val source = parser.getAttributeValue(null, "source").orEmpty()
-                        if (id > 0L && fileUrl.isNotBlank()) {
-                            list.add(
-                                Post(
-                                    id = id,
-                                    previewUrl = previewUrl,
-                                    sampleUrl = fileUrl,
-                                    fileUrl = fileUrl,
-                                    width = w,
-                                    height = h,
-                                    owner = author,
-                                    rating = "explicit",
-                                    score = score,
-                                    tags = rawTags.split(Regex("\\s+")).filter { it.isNotBlank() },
-                                    source = source,
-                                    booruSource = BooruSource.PAHEAL
-                                )
-                            )
-                        }
-                    }
-                    ev = parser.next()
-                }
-            } catch (_: Exception) {
-            }
-            list
         }
     }
 
@@ -408,12 +347,13 @@ class Rule34ApiClient(
         page: Int,
         limit: Int
     ): List<Post> = withContext(Dispatchers.IO) {
-        // Danbooru anonymous API supports max 2 tags per search; translate sort modifiers nicely
-        val tokens = tags.trim().split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
+        // Danbooru anonymous API supports max 2 tags per search; use order:rank for global Top Score (order:score times out globally)
+        val rawTokens = tags.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val hasRealSearchTag = rawTokens.any { !it.startsWith("sort:", ignoreCase = true) && !it.startsWith("order:", ignoreCase = true) }
+        val tokens = rawTokens
             .map { token ->
                 when (token.lowercase()) {
-                    "sort:score:desc" -> "order:score"
+                    "sort:score:desc" -> if (hasRealSearchTag) "order:score" else "order:rank"
                     "sort:updated:desc" -> "order:change"
                     "sort:random" -> "order:random"
                     else -> token
@@ -421,60 +361,73 @@ class Rule34ApiClient(
             }
             .take(2)
 
-        val urlBuilder = "https://danbooru.donmai.us/posts.json".toHttpUrl().newBuilder()
-            .addQueryParameter("page", (page + 1).toString())
-            .addQueryParameter("limit", limit.coerceAtMost(100).toString())
-        if (tokens.isNotEmpty()) {
-            urlBuilder.addQueryParameter("tags", tokens.joinToString(" "))
+        fun executeDanbooru(queryTokens: List<String>): Pair<Int, String> {
+            val urlBuilder = "https://danbooru.donmai.us/posts.json".toHttpUrl().newBuilder()
+                .addQueryParameter("page", (page + 1).toString())
+                .addQueryParameter("limit", limit.coerceAtMost(100).toString())
+            if (queryTokens.isNotEmpty()) {
+                urlBuilder.addQueryParameter("tags", queryTokens.joinToString(" "))
+            }
+            val req = Request.Builder()
+                .url(urlBuilder.build())
+                .header("User-Agent", NetworkConfig.E621_USER_AGENT)
+                .get()
+                .build()
+            return okHttpClient.newCall(req).execute().use { res ->
+                res.code to res.body?.string().orEmpty().trim()
+            }
         }
 
-        val req = Request.Builder().url(urlBuilder.build()).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty().trim()
-            if (!res.isSuccessful) {
-                throw IOException("Danbooru HTTP ${res.code}")
-            }
-            if (!body.startsWith("[")) return@withContext emptyList()
-            val arr = json.parseToJsonElement(body).jsonArray
-            arr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val fileUrl = obj["file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val largeUrl = obj["large_file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val previewUrl = obj["preview_file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val bestFile = fileUrl.ifBlank { largeUrl }
-                if (bestFile.isBlank()) return@mapNotNull null
+        var (code, body) = executeDanbooru(tokens)
+        if (code >= 500 && tokens.contains("order:score")) {
+            val fallbackTokens = tokens.map { if (it == "order:score") "order:rank" else it }
+            val retry = executeDanbooru(fallbackTokens)
+            code = retry.first
+            body = retry.second
+        }
+        if (code !in 200..299) {
+            throw IOException("Danbooru HTTP $code")
+        }
+        if (!body.startsWith("[")) return@withContext emptyList()
+        val arr = json.parseToJsonElement(body).jsonArray
+        arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val fileUrl = obj["file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val largeUrl = obj["large_file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val previewUrl = obj["preview_file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val bestFile = fileUrl.ifBlank { largeUrl }
+            if (bestFile.isBlank()) return@mapNotNull null
 
-                val catMap = mutableMapOf<String, TagCategory>()
-                fun collect(field: String, cat: TagCategory) {
-                    obj[field]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        .split(Regex("\\s+")).filter { it.isNotBlank() }
-                        .forEach { catMap[it] = cat }
-                }
-                collect("tag_string_artist", TagCategory.ARTIST)
-                collect("tag_string_copyright", TagCategory.COPYRIGHT)
-                collect("tag_string_character", TagCategory.CHARACTER)
-                collect("tag_string_meta", TagCategory.META)
-
-                val allTags = obj["tag_string"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val catMap = mutableMapOf<String, TagCategory>()
+            fun collect(field: String, cat: TagCategory) {
+                obj[field]?.jsonPrimitive?.contentOrNull.orEmpty()
                     .split(Regex("\\s+")).filter { it.isNotBlank() }
-
-                Post(
-                    id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
-                    previewUrl = previewUrl.ifBlank { largeUrl }.ifBlank { bestFile },
-                    sampleUrl = largeUrl.ifBlank { bestFile },
-                    fileUrl = bestFile,
-                    width = obj["image_width"]?.jsonPrimitive?.intOrNull ?: 0,
-                    height = obj["image_height"]?.jsonPrimitive?.intOrNull ?: 0,
-                    owner = "",
-                    rating = obj["rating"]?.jsonPrimitive?.contentOrNull ?: "e",
-                    score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0,
-                    tags = allTags,
-                    source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    parentId = obj["parent_id"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    booruSource = BooruSource.DANBOORU,
-                    preloadedTagCategories = catMap
-                )
+                    .forEach { catMap[it] = cat }
             }
+            collect("tag_string_artist", TagCategory.ARTIST)
+            collect("tag_string_copyright", TagCategory.COPYRIGHT)
+            collect("tag_string_character", TagCategory.CHARACTER)
+            collect("tag_string_meta", TagCategory.META)
+
+            val allTags = obj["tag_string"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                .split(Regex("\\s+")).filter { it.isNotBlank() }
+
+            Post(
+                id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
+                previewUrl = previewUrl.ifBlank { largeUrl }.ifBlank { bestFile },
+                sampleUrl = largeUrl.ifBlank { bestFile },
+                fileUrl = bestFile,
+                width = obj["image_width"]?.jsonPrimitive?.intOrNull ?: 0,
+                height = obj["image_height"]?.jsonPrimitive?.intOrNull ?: 0,
+                owner = "",
+                rating = obj["rating"]?.jsonPrimitive?.contentOrNull ?: "e",
+                score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0,
+                tags = allTags,
+                source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                parentId = obj["parent_id"]?.jsonPrimitive?.longOrNull ?: 0L,
+                booruSource = BooruSource.DANBOORU,
+                preloadedTagCategories = catMap
+            )
         }
     }
 
@@ -504,51 +457,89 @@ class Rule34ApiClient(
             urlBuilder.addQueryParameter("tags", mappedTags)
         }
 
-        val req = Request.Builder().url(urlBuilder.build()).get().build()
+        val req = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", NetworkConfig.E621_USER_AGENT)
+            .get()
+            .build()
         okHttpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty().trim()
             if (!res.isSuccessful) throw IOException("e621 HTTP ${res.code}")
-            if (!body.startsWith("{")) return@withContext emptyList()
-            val root = json.parseToJsonElement(body).jsonObject
-            val postsArr = root["posts"]?.jsonArray ?: return@withContext emptyList()
+            if (body.isBlank()) return@withContext emptyList()
+
+            // Support BOTH new top-level JSON array schema AND legacy {"posts": [...]} schema
+            val parsedRoot = json.parseToJsonElement(body)
+            val postsArr: JsonArray = when (parsedRoot) {
+                is JsonArray -> parsedRoot
+                is JsonObject -> parsedRoot["posts"] as? JsonArray ?: return@withContext emptyList()
+                else -> return@withContext emptyList()
+            }
 
             postsArr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
-                val fileObj = obj["file"] as? JsonObject ?: return@mapNotNull null
-                val fileUrl = fileObj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+                // New schema: "files": { "original": {...}, "preview": {"jpg": ...}, "sample": {"jpg": ...}, "video": {"variants": {"mp4": {"url": ...}}} }
+                // Legacy schema: "file": {"url": ...}, "preview": {"url": ...}, "sample": {"url": ...}
+                val filesObj = obj["files"] as? JsonObject
+                val origObj = (filesObj?.get("original") as? JsonObject) ?: (obj["file"] as? JsonObject)
+                val videoObj = filesObj?.get("video") as? JsonObject
+                val mp4VariantUrl = ((videoObj?.get("variants") as? JsonObject)?.get("mp4") as? JsonObject)
+                    ?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rawOriginalUrl = origObj?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val fileUrl = mp4VariantUrl.ifBlank { rawOriginalUrl }
                 if (fileUrl.isBlank()) return@mapNotNull null
-                val previewUrl = (obj["preview"] as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val sampleUrl = (obj["sample"] as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val scoreTotal = (obj["score"] as? JsonObject)?.get("total")?.jsonPrimitive?.intOrNull ?: 0
+
+                val previewObj = (filesObj?.get("preview") as? JsonObject) ?: (obj["preview"] as? JsonObject)
+                val previewUrl = previewObj?.get("jpg")?.jsonPrimitive?.contentOrNull
+                    ?: previewObj?.get("webp")?.jsonPrimitive?.contentOrNull
+                    ?: previewObj?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+                val sampleObj = (filesObj?.get("sample") as? JsonObject) ?: (obj["sample"] as? JsonObject)
+                val sampleUrl = sampleObj?.get("jpg")?.jsonPrimitive?.contentOrNull
+                    ?: sampleObj?.get("webp")?.jsonPrimitive?.contentOrNull
+                    ?: sampleObj?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+                val scoreEl = obj["score"]
+                val scoreTotal = when (scoreEl) {
+                    is JsonObject -> scoreEl["total"]?.jsonPrimitive?.intOrNull ?: 0
+                    is JsonPrimitive -> scoreEl.intOrNull ?: 0
+                    else -> 0
+                }
                 val parentId = (obj["relationships"] as? JsonObject)?.get("parent_id")?.jsonPrimitive?.longOrNull ?: 0L
                 val firstSource = (obj["sources"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull.orEmpty()
 
                 val allTags = mutableListOf<String>()
                 val catMap = mutableMapOf<String, TagCategory>()
-                val tagsObj = obj["tags"] as? JsonObject
-                fun readCat(key: String, cat: TagCategory) {
-                    (tagsObj?.get(key) as? JsonArray)?.forEach { t ->
-                        val name = t.jsonPrimitive.contentOrNull.orEmpty()
-                        if (name.isNotBlank()) {
-                            allTags.add(name)
-                            catMap[name] = cat
+                val tagsEl = obj["tags"]
+                if (tagsEl is JsonObject) {
+                    fun readCat(key: String, cat: TagCategory) {
+                        (tagsEl[key] as? JsonArray)?.forEach { t ->
+                            val name = t.jsonPrimitive.contentOrNull.orEmpty()
+                            if (name.isNotBlank()) {
+                                allTags.add(name)
+                                catMap[name] = cat
+                            }
                         }
                     }
+                    readCat("artist", TagCategory.ARTIST)
+                    readCat("copyright", TagCategory.COPYRIGHT)
+                    readCat("character", TagCategory.CHARACTER)
+                    readCat("meta", TagCategory.META)
+                    readCat("species", TagCategory.CHARACTER)
+                    readCat("general", TagCategory.GENERAL)
+                } else if (tagsEl is JsonArray) {
+                    tagsEl.forEach { t ->
+                        t.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }?.let { allTags.add(it) }
+                    }
                 }
-                readCat("artist", TagCategory.ARTIST)
-                readCat("copyright", TagCategory.COPYRIGHT)
-                readCat("character", TagCategory.CHARACTER)
-                readCat("meta", TagCategory.META)
-                readCat("species", TagCategory.CHARACTER)
-                readCat("general", TagCategory.GENERAL)
 
                 Post(
                     id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
                     previewUrl = previewUrl.ifBlank { sampleUrl }.ifBlank { fileUrl },
                     sampleUrl = sampleUrl.ifBlank { fileUrl },
                     fileUrl = fileUrl,
-                    width = fileObj["width"]?.jsonPrimitive?.intOrNull ?: 0,
-                    height = fileObj["height"]?.jsonPrimitive?.intOrNull ?: 0,
+                    width = origObj?.get("width")?.jsonPrimitive?.intOrNull ?: 0,
+                    height = origObj?.get("height")?.jsonPrimitive?.intOrNull ?: 0,
                     owner = "",
                     rating = obj["rating"]?.jsonPrimitive?.contentOrNull ?: "e",
                     score = scoreTotal,
@@ -606,12 +597,12 @@ class Rule34ApiClient(
         }
     }
 
-    private suspend fun fetchRealbooruPosts(
+    private suspend fun fetchXbooruPosts(
         tags: String,
         page: Int,
         limit: Int
     ): List<Post> = withContext(Dispatchers.IO) {
-        val urlBuilder = "https://realbooru.com/index.php".toHttpUrl().newBuilder()
+        val urlBuilder = "https://xbooru.com/index.php".toHttpUrl().newBuilder()
             .addQueryParameter("page", "dapi")
             .addQueryParameter("s", "post")
             .addQueryParameter("q", "index")
@@ -623,45 +614,13 @@ class Rule34ApiClient(
         val req = Request.Builder().url(urlBuilder.build()).get().build()
         okHttpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty().trim()
-            if (!res.isSuccessful) throw IOException("Realbooru HTTP ${res.code}")
-            if (body.isBlank() || body == "[]") return@withContext emptyList()
-            val element = json.parseToJsonElement(body)
-            val arr = element as? JsonArray ?: return@withContext emptyList()
-            arr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-                val directory = obj["directory"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val image = obj["image"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val hash = obj["hash"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val rawFile = obj["file_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val fileUrl = rawFile.ifBlank {
-                    if (directory.isNotBlank() && image.isNotBlank()) {
-                        "https://realbooru.com/images/$directory/$image"
-                    } else ""
-                }
-                if (fileUrl.isBlank()) return@mapNotNull null
-                val previewUrl = obj["preview_url"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank {
-                    if (directory.isNotBlank() && hash.isNotBlank()) {
-                        "https://realbooru.com/thumbnails/$directory/thumbnail_$hash.jpg"
-                    } else fileUrl
-                }
-                val sampleUrl = obj["sample_url"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { fileUrl }
-                Post(
-                    id = id,
-                    previewUrl = previewUrl,
-                    sampleUrl = sampleUrl,
-                    fileUrl = fileUrl,
-                    width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0,
-                    height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0,
-                    owner = obj["owner"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    rating = obj["rating"]?.jsonPrimitive?.contentOrNull ?: "explicit",
-                    score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0,
-                    tags = obj["tags"]?.jsonPrimitive?.contentOrNull.orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() },
-                    source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    parentId = obj["parent_id"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    booruSource = BooruSource.REALBOORU
-                )
-            }
+            if (!res.isSuccessful) throw IOException("Xbooru HTTP ${res.code}")
+            if (body.isBlank() || body == "[]" || !body.startsWith("[")) return@withContext emptyList()
+            val dtos = json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(ApiPostDto.serializer()),
+                body
+            )
+            dtos.map { it.toDomain(BooruSource.XBOORU) }.filter { it.fileUrl.isNotBlank() }
         }
     }
 

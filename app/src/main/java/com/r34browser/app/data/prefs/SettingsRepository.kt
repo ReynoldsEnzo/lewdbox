@@ -40,7 +40,7 @@ data class AppSettings(
         "hentai",
         "rule34",
         "HENTAI_GIF",
-        "nsfwanimegifs",
+        "hentaigifs",
         "nsfw",
         "nsfw_gif",
         "gonewild",
@@ -145,7 +145,7 @@ class SettingsRepository(private val context: Context) {
         val activeSubreddit = prefs[Keys.ACTIVE_SUBREDDIT]?.takeIf { it.isNotBlank() } ?: "hentai"
         val rawSubs = prefs[Keys.SAVED_SUBREDDITS]
         val savedSubreddits = if (rawSubs == null) {
-            listOf("hentai", "rule34", "HENTAI_GIF", "nsfwanimegifs", "nsfw", "nsfw_gif", "gonewild", "ecchi")
+            listOf("hentai", "rule34", "HENTAI_GIF", "hentaigifs", "nsfw", "nsfw_gif", "gonewild", "ecchi")
         } else {
             rawSubs.split(Regex("[\\s,]+")).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
         }
@@ -234,7 +234,7 @@ class SettingsRepository(private val context: Context) {
         if (clean.isBlank()) return
         context.dataStore.edit { prefs ->
             val current = (prefs[Keys.SAVED_SUBREDDITS]
-                ?: "hentai rule34 HENTAI_GIF nsfwanimegifs nsfw nsfw_gif gonewild ecchi")
+                ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
                 .split(Regex("[\\s,]+"))
                 .filter { it.isNotBlank() }
                 .toMutableList()
@@ -249,7 +249,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun removeSavedSubreddit(subreddit: String) {
         context.dataStore.edit { prefs ->
             val current = (prefs[Keys.SAVED_SUBREDDITS]
-                ?: "hentai rule34 HENTAI_GIF nsfwanimegifs nsfw nsfw_gif gonewild ecchi")
+                ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
                 .split(Regex("[\\s,]+"))
                 .filter { it.isNotBlank() && !it.equals(subreddit, ignoreCase = true) }
             prefs[Keys.SAVED_SUBREDDITS] = current.joinToString(" ")

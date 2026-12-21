@@ -18,6 +18,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,6 +36,7 @@ class RedditApiClient(
     }
 
     private val afterCursors = ConcurrentHashMap<String, String>()
+    private val arcticBeforeCursors = ConcurrentHashMap<String, Long>()
 
     suspend fun fetchPosts(
         subreddit: String,
@@ -56,12 +58,44 @@ class RedditApiClient(
         val cursorKey = "$activeSub|$searchTerms|${sortMode.name}|$videosOnly"
         if (page == 0) {
             afterCursors.remove(cursorKey)
+            arcticBeforeCursors.remove(cursorKey)
         }
         val afterToken = if (page > 0) afterCursors[cursorKey] else null
-        if (page > 0 && afterToken.isNullOrBlank()) {
-            return@withContext emptyList()
+        val arcticBefore = if (page > 0) arcticBeforeCursors[cursorKey] else null
+
+        val directResult = if (page == 0 || !afterToken.isNullOrBlank()) {
+            fetchDirectRedditJson(activeSub, searchTerms, sortMode, afterToken, cursorKey)
+        } else {
+            null
         }
 
+        val postObjects: List<JsonObject> = if (directResult != null) {
+            directResult
+        } else {
+            // Seamless fallback via Arctic Shift mirror (bypasses Reddit HTTP 403 on VPNs / anonymous clients!)
+            fetchViaArcticShift(activeSub, searchTerms, arcticBefore, cursorKey)
+        }
+
+        val parsed = coroutineScope {
+            postObjects.map { postObj ->
+                async { parseRedditPost(postObj, activeSub, videosOnly) }
+            }.awaitAll().filterNotNull()
+        }
+
+        when (sortMode) {
+            SortMode.TOP_SCORE -> if (directResult == null) parsed.sortedByDescending { it.score } else parsed
+            SortMode.RANDOM -> parsed.shuffled()
+            else -> parsed
+        }
+    }
+
+    private fun fetchDirectRedditJson(
+        activeSub: String,
+        searchTerms: String,
+        sortMode: SortMode,
+        afterToken: String?,
+        cursorKey: String
+    ): List<JsonObject>? = runCatching {
         val url = if (searchTerms.isNotBlank()) {
             val redditSort = when (sortMode) {
                 SortMode.TOP_SCORE -> "top"
@@ -101,30 +135,59 @@ class RedditApiClient(
             .get()
             .build()
 
-        val children: JsonArray = okHttpClient.newCall(req).execute().use { res ->
+        okHttpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@runCatching null
             val body = res.body?.string().orEmpty().trim()
-            if (!res.isSuccessful) {
-                throw IOException("Reddit r/$activeSub HTTP ${res.code} (check subreddit name)")
-            }
-            if (!body.startsWith("{")) return@withContext emptyList()
+            if (!body.startsWith("{")) return@runCatching null
             val dataObj = json.parseToJsonElement(body).jsonObject["data"] as? JsonObject
-                ?: return@withContext emptyList()
+                ?: return@runCatching null
             val nextAfter = dataObj["after"]?.jsonPrimitive?.contentOrNull
             if (!nextAfter.isNullOrBlank()) {
                 afterCursors[cursorKey] = nextAfter
             } else {
                 afterCursors.remove(cursorKey)
             }
-            dataObj["children"] as? JsonArray ?: return@withContext emptyList()
+            val arr = dataObj["children"] as? JsonArray ?: return@runCatching emptyList()
+            arr.mapNotNull { (it as? JsonObject)?.get("data") as? JsonObject }
         }
+    }.getOrNull()
 
-        // Parse posts & resolve embedded RedGIFs links in parallel!
-        coroutineScope {
-            children.mapNotNull { el ->
-                (el as? JsonObject)?.get("data") as? JsonObject
-            }.map { postObj ->
-                async { parseRedditPost(postObj, activeSub, videosOnly) }
-            }.awaitAll().filterNotNull()
+    private fun fetchViaArcticShift(
+        activeSub: String,
+        searchTerms: String,
+        beforeEpoch: Long?,
+        cursorKey: String
+    ): List<JsonObject> {
+        val urlBuilder = "https://arctic-shift.photon-reddit.com/api/posts/search".toHttpUrl().newBuilder()
+            .addQueryParameter("subreddit", activeSub)
+            .addQueryParameter("limit", "50")
+            .addQueryParameter("sort", "desc")
+        if (searchTerms.isNotBlank()) {
+            urlBuilder.addQueryParameter("title", searchTerms)
+        }
+        if (beforeEpoch != null && beforeEpoch > 0L) {
+            urlBuilder.addQueryParameter("before", beforeEpoch.toString())
+        }
+        val req = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", NetworkConfig.E621_USER_AGENT)
+            .get()
+            .build()
+        return okHttpClient.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty().trim()
+            if (!res.isSuccessful) {
+                throw IOException("Reddit r/$activeSub unavailable (HTTP ${res.code})")
+            }
+            if (!body.startsWith("{")) return emptyList()
+            val arr = json.parseToJsonElement(body).jsonObject["data"] as? JsonArray ?: return emptyList()
+            val objs = arr.mapNotNull { it as? JsonObject }
+            val oldestUtc = objs.mapNotNull { it["created_utc"]?.jsonPrimitive?.longOrNull }.minOrNull()
+            if (oldestUtc != null && objs.size >= 10) {
+                arcticBeforeCursors[cursorKey] = oldestUtc - 1L
+            } else {
+                arcticBeforeCursors.remove(cursorKey)
+            }
+            objs
         }
     }
 

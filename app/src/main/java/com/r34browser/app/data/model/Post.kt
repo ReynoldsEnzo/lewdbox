@@ -9,16 +9,19 @@ enum class BooruSource(val label: String, val shortLabel: String, val baseUrl: S
     REDDIT("Reddit", "Reddit", "https://www.reddit.com"),
     DANBOORU("Danbooru", "Danbooru", "https://danbooru.donmai.us"),
     YANDERE("Yande.re", "Yande.re", "https://yande.re"),
+    KONACHAN("Konachan", "Konachan", "https://konachan.com"),
     E621("e621", "e621", "https://e621.net"),
+    XBOORU("Xbooru", "Xbooru", "https://xbooru.com"),
     GELBOORU("Gelbooru", "Gelbooru", "https://gelbooru.com"),
-    REALBOORU("Realbooru", "Real", "https://realbooru.com"),
-    PAHEAL("R34 Paheal", "Paheal", "https://rule34.paheal.net"),
     KEMONO("Kemono", "Kemono", "https://kemono.cr"),
     COOMER("Coomer", "Coomer", "https://coomer.st");
 
     companion object {
-        fun fromName(name: String?): BooruSource =
-            entries.find { it.name.equals(name, ignoreCase = true) } ?: RULE34
+        fun fromName(name: String?): BooruSource = when (name?.uppercase()) {
+            "REALBOORU" -> XBOORU
+            "PAHEAL" -> KONACHAN
+            else -> entries.find { it.name.equals(name, ignoreCase = true) } ?: RULE34
+        }
     }
 }
 
@@ -248,10 +251,10 @@ data class Post(
             BooruSource.REDDIT -> source.takeIf { it.startsWith("http") } ?: "https://www.reddit.com/"
             BooruSource.DANBOORU -> "https://danbooru.donmai.us/posts/$id"
             BooruSource.YANDERE -> "https://yande.re/post/show/$id"
+            BooruSource.KONACHAN -> "https://konachan.com/post/show/$id"
             BooruSource.E621 -> "https://e621.net/posts/$id"
+            BooruSource.XBOORU -> "https://xbooru.com/index.php?page=post&s=view&id=$id"
             BooruSource.GELBOORU -> "https://gelbooru.com/index.php?page=post&s=view&id=$id"
-            BooruSource.REALBOORU -> "https://realbooru.com/index.php?page=post&s=view&id=$id"
-            BooruSource.PAHEAL -> "https://rule34.paheal.net/post/view/$id"
             BooruSource.KEMONO -> source.takeIf { it.startsWith("http") } ?: "https://kemono.cr/"
             BooruSource.COOMER -> source.takeIf { it.startsWith("http") } ?: "https://coomer.st/"
         }
