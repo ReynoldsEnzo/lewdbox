@@ -1,0 +1,23 @@
+# Gradle & Build outputs
+.gradle/
+build/
+app/build/
+captures/
+*.ap_
+*.aab
+*.apk
+
+# Local configuration & secrets (NEVER commit!)
+local.properties
+*.keystore
+*.jks
+*.p12
+*.pem
+
+# IDE / Editors
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

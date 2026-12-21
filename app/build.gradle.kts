@@ -1,0 +1,154 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
+}
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) {
+        f.inputStream().use { load(it) }
+    }
+}
+
+fun propOrEnv(propKey: String, envKey: String): String {
+    return (localProps.getProperty(propKey) ?: System.getenv(envKey) ?: "").trim()
+}
+
+fun escapeBuildConfig(value: String): String {
+    return value.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+android {
+    namespace = "com.r34browser.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.r34browser.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 5
+        versionName = "1.2.1"
+
+        val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
+        val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
+        buildConfigField("String", "DEFAULT_R34_USER_ID", "\"${escapeBuildConfig(defaultUserId)}\"")
+        buildConfigField("String", "DEFAULT_R34_API_KEY", "\"${escapeBuildConfig(defaultApiKey)}\"")
+
+        vectorDrawables {
+            useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val storePath = propOrEnv("signing.storeFile", "RELEASE_STORE_FILE")
+            val storePass = propOrEnv("signing.storePassword", "RELEASE_STORE_PASSWORD")
+            val alias = propOrEnv("signing.keyAlias", "RELEASE_KEY_ALIAS")
+            val keyPass = propOrEnv("signing.keyPassword", "RELEASE_KEY_PASSWORD")
+            val keystoreFile = if (storePath.isNotBlank()) file(storePath) else null
+            if (keystoreFile != null && keystoreFile.exists() && storePass.isNotBlank() && alias.isNotBlank()) {
+                storeFile = keystoreFile
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass.ifBlank { storePass }
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            val releaseSign = signingConfigs.findByName("release")
+            signingConfig = if (releaseSign?.storeFile?.exists() == true) {
+                releaseSign
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(composeBom)
+
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    // Jetpack Compose Material 3
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+
+    // Navigation
+    implementation("androidx.navigation:navigation-compose:2.8.5")
+
+    // Coroutines & Serialization
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // Networking
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Images & Animated GIF/WebP
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("io.coil-kt:coil-video:2.7.0")
+
+    // Video Playback (Media3 ExoPlayer)
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-ui:1.5.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.0")
+
+    // Local Database (Room)
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    // Settings (DataStore)
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    // Biometric lock (Samsung fingerprint / face unlock)
+    implementation("androidx.biometric:biometric:1.1.0")
+}

@@ -1,0 +1,1093 @@
+package com.r34browser.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.r34browser.app.data.local.SavedSearchEntity
+import com.r34browser.app.data.model.LayoutMode
+import com.r34browser.app.data.model.MediaFilter
+import com.r34browser.app.data.model.MediaType
+import com.r34browser.app.data.model.Post
+import com.r34browser.app.data.model.SortMode
+import com.r34browser.app.data.prefs.AppSettings
+import com.r34browser.app.ui.ExploreUiState
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExploreScreen(
+    state: ExploreUiState,
+    settings: AppSettings,
+    savedSearches: List<SavedSearchEntity>,
+    favoriteIds: Set<Long>,
+    downloadingIds: Set<Long>,
+    downloadedIds: Set<Long>,
+    scrollToTopTrigger: Int,
+    onOpenSearch: () -> Unit,
+    onApplyQuickQuery: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onPostClick: (Int) -> Unit,
+    onToggleFavorite: (Post) -> Unit,
+    onDownloadPost: (Post) -> Unit,
+    onBatchFavorite: (List<Post>) -> Unit,
+    onBatchDownload: (List<Post>) -> Unit,
+    onSortChange: (SortMode) -> Unit,
+    onMediaFilterChange: (MediaFilter) -> Unit,
+    onToggleLayout: () -> Unit,
+    onOpenApiSetup: () -> Unit,
+    onOpenWebMode: () -> Unit
+) {
+    var showSortMenu by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+    val haptic = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        if (isSelectionMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { selectedIds = emptySet() }) {
+                        Icon(Icons.Default.Close, contentDescription = "Annuler", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Text(
+                        text = "${selectedIds.size} sélectionné(s)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            selectedIds = if (selectedIds.size == state.posts.size) {
+                                emptySet()
+                            } else {
+                                state.posts.map { it.id }.toSet()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.SelectAll, contentDescription = "Tout sélectionner", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val chosen = state.posts.filter { selectedIds.contains(it.id) }
+                            onBatchFavorite(chosen)
+                            selectedIds = emptySet()
+                        }
+                    ) {
+                        Icon(Icons.Default.Favorite, contentDescription = "Ajouter aux favoris", tint = Color(0xFFFF5C8A))
+                    }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val chosen = state.posts.filter { selectedIds.contains(it.id) }
+                            onBatchDownload(chosen)
+                            selectedIds = emptySet()
+                        }
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = "Télécharger la sélection", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        } else {
+            // Top Search Pill & Quick Actions
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(onClick = onOpenSearch),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Rechercher",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = state.displayQuery.ifBlank { "Rechercher des tags r34..." },
+                            color = if (state.displayQuery.isBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (state.queryTags.isNotEmpty()) {
+                            IconButton(
+                                onClick = onClearSearch,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Effacer la recherche",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Layout toggle (Grid vs Feed)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    IconButton(
+                        onClick = onToggleLayout,
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (settings.layoutMode == LayoutMode.GRID) {
+                                Icons.Default.ViewAgenda
+                            } else {
+                                Icons.Default.GridView
+                            },
+                            contentDescription = "Changer la vue",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Sort menu button
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        IconButton(
+                            onClick = { showSortMenu = true },
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = "Trier",
+                                tint = if (state.sortMode != SortMode.RECENT) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        SortMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = mode.label,
+                                        fontWeight = if (state.sortMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (state.sortMode == mode) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    onSortChange(mode)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Media Filter Chips + Quick Saved Searches
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 6.dp)
+        ) {
+            items(MediaFilter.entries) { filter ->
+                FilterChip(
+                    selected = state.mediaFilter == filter,
+                    onClick = { onMediaFilterChange(filter) },
+                    label = { Text(filter.label, fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+            }
+            if (state.sortMode != SortMode.RECENT) {
+                item {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onSortChange(SortMode.RECENT) },
+                        label = { Text("Tri: ${state.sortMode.label}", fontSize = 12.sp) },
+                        trailingIcon = {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
+                    )
+                }
+            }
+            // Quick access to saved tag searches right from Explore!
+            items(savedSearches.take(6), key = { "quick_saved_${it.id}" }) { saved ->
+                AssistChip(
+                    onClick = { onApplyQuickQuery(saved.query) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = saved.label,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+
+        // Content area
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            when {
+                state.needsApiAuth -> {
+                    ApiSetupPromptCard(
+                        message = state.errorMessage,
+                        onOpenApiSetup = onOpenApiSetup,
+                        onOpenWebMode = onOpenWebMode,
+                        onRetry = onRefresh
+                    )
+                }
+
+                state.isLoading && state.posts.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Chargement des posts...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                state.errorMessage != null && state.posts.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Impossible de charger le flux",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = state.errorMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(onClick = onRefresh) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Réessayer")
+                                    }
+                                    OutlinedButton(onClick = onOpenWebMode) {
+                                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Mode Web")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                state.posts.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                "Aucun résultat trouvé",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "Essaie d'autres tags ou vérifie ta blacklist dans les paramètres.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (state.queryTags.isNotEmpty()) {
+                                OutlinedButton(onClick = onClearSearch) {
+                                    Text("Réinitialiser la recherche")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                settings.layoutMode == LayoutMode.GRID -> {
+                    PostsStaggeredGrid(
+                        posts = state.posts,
+                        columns = settings.gridColumns,
+                        favoriteIds = favoriteIds,
+                        downloadedIds = downloadedIds,
+                        selectedIds = selectedIds,
+                        isLoadingMore = state.isLoadingMore,
+                        endReached = state.endReached,
+                        scrollToTopTrigger = scrollToTopTrigger,
+                        showScrollToTopButton = true,
+                        onPostClick = { idx ->
+                            val clickedPost = state.posts[idx]
+                            if (isSelectionMode) {
+                                selectedIds = if (selectedIds.contains(clickedPost.id)) {
+                                    selectedIds - clickedPost.id
+                                } else {
+                                    selectedIds + clickedPost.id
+                                }
+                            } else {
+                                onPostClick(idx)
+                            }
+                        },
+                        onPostLongClick = { post ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            selectedIds = if (selectedIds.contains(post.id)) {
+                                selectedIds - post.id
+                            } else {
+                                selectedIds + post.id
+                            }
+                        },
+                        onLoadMore = onLoadMore
+                    )
+                }
+
+                else -> {
+                    PostsVerticalFeed(
+                        posts = state.posts,
+                        dataSaver = settings.dataSaver,
+                        favoriteIds = favoriteIds,
+                        downloadingIds = downloadingIds,
+                        downloadedIds = downloadedIds,
+                        isLoadingMore = state.isLoadingMore,
+                        endReached = state.endReached,
+                        scrollToTopTrigger = scrollToTopTrigger,
+                        onPostClick = onPostClick,
+                        onToggleFavorite = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleFavorite(it)
+                        },
+                        onDownloadPost = onDownloadPost,
+                        onLoadMore = onLoadMore
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PostsStaggeredGrid(
+    posts: List<Post>,
+    columns: Int,
+    favoriteIds: Set<Long>,
+    downloadedIds: Set<Long> = emptySet(),
+    selectedIds: Set<Long> = emptySet(),
+    isLoadingMore: Boolean,
+    endReached: Boolean,
+    scrollToTopTrigger: Int = 0,
+    showScrollToTopButton: Boolean = false,
+    onPostClick: (Int) -> Unit,
+    onPostLongClick: ((Post) -> Unit)? = null,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val gridState = rememberLazyStaggeredGridState()
+    val scope = rememberCoroutineScope()
+
+    val showBackToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0 && posts.isNotEmpty()) {
+            gridState.animateScrollToItem(0)
+        }
+    }
+
+    val shouldLoadMore by remember(posts.size, isLoadingMore, endReached) {
+        derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            posts.isNotEmpty() && !isLoadingMore && !endReached && lastVisible >= posts.size - 10
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) onLoadMore()
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(columns.coerceIn(2, 4)),
+            state = gridState,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalItemSpacing = 6.dp,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(posts, key = { _, post -> "${post.id}_${post.isLocalFile}" }) { index, post ->
+                PostGridCard(
+                    post = post,
+                    isFavorite = favoriteIds.contains(post.id),
+                    isDownloaded = !post.isLocalFile && downloadedIds.contains(post.id),
+                    isSelected = selectedIds.contains(post.id),
+                    onClick = { onPostClick(index) },
+                    onLongClick = onPostLongClick?.let { handler -> { handler(post) } }
+                )
+            }
+
+            if (isLoadingMore) {
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showScrollToTopButton) {
+            AnimatedVisibility(
+                visible = showBackToTop,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { gridState.animateScrollToItem(0) } },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Retour en haut")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PostGridCard(
+    post: Post,
+    isFavorite: Boolean,
+    isDownloaded: Boolean = false,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(post.aspectRatio)
+            .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(post.bestPreviewUrl)
+                .crossfade(true)
+                .build(),
+            contentDescription = "Post #${post.id}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+            )
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Sélectionné",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(24.dp)
+            )
+        }
+
+        // Subtle bottom gradient
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                    )
+                )
+        )
+
+        // Top-right media type + sound badge
+        if (post.mediaType != MediaType.IMAGE || post.hasSound) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.74f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (post.mediaType == MediaType.VIDEO) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Vidéo",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text("VID", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    } else if (post.mediaType == MediaType.GIF) {
+                        Text("GIF", color = MaterialTheme.colorScheme.secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (post.hasSound) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Avec son",
+                            tint = Color(0xFFFDE047),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom-left score or Local badge
+        Text(
+            text = if (post.isLocalFile) "Local" else "★ ${post.score}",
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 7.dp, vertical = 4.dp)
+        )
+
+        // Bottom-right status icons
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isDownloaded) {
+                Icon(
+                    imageVector = Icons.Default.DownloadDone,
+                    contentDescription = "Téléchargé",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            if (isFavorite) {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "Favori",
+                    tint = Color(0xFFFF5C8A),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostsVerticalFeed(
+    posts: List<Post>,
+    dataSaver: Boolean,
+    favoriteIds: Set<Long>,
+    downloadingIds: Set<Long>,
+    downloadedIds: Set<Long>,
+    isLoadingMore: Boolean,
+    endReached: Boolean,
+    scrollToTopTrigger: Int,
+    onPostClick: (Int) -> Unit,
+    onToggleFavorite: (Post) -> Unit,
+    onDownloadPost: (Post) -> Unit,
+    onLoadMore: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val showBackToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= 4 }
+    }
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0 && posts.isNotEmpty()) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val shouldLoadMore by remember(posts.size, isLoadingMore, endReached) {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            posts.isNotEmpty() && !isLoadingMore && !endReached && lastVisible >= posts.size - 5
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) onLoadMore()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(posts, key = { _, p -> p.id }) { index, post ->
+                val isFav = favoriteIds.contains(post.id)
+                val isDownloading = downloadingIds.contains(post.id)
+                val isDownloaded = downloadedIds.contains(post.id)
+                val imgUrl = when {
+                    post.mediaType == MediaType.VIDEO -> post.bestPreviewUrl
+                    post.mediaType == MediaType.GIF -> post.fileUrl
+                    dataSaver -> post.sampleUrl.ifBlank { post.bestPreviewUrl }
+                    else -> post.fileUrl
+                }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(post.aspectRatio.coerceIn(0.6f, 1.7f))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { onPostClick(index) }
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(imgUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Post #${post.id}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (post.mediaType == MediaType.VIDEO) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Lire la vidéo",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (post.mediaType != MediaType.IMAGE || post.hasSound) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Black.copy(alpha = 0.74f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (post.mediaType == MediaType.VIDEO) {
+                                            Text("VIDÉO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        } else if (post.mediaType == MediaType.GIF) {
+                                            Text("GIF", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+                                        if (post.hasSound) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                                contentDescription = "Son",
+                                                tint = Color(0xFFFDE047),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "#${post.id}  •  ★ ${post.score}  •  ${post.width}×${post.height}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = post.tags.take(6).joinToString("  "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(onClick = { onToggleFavorite(post) }) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Favori",
+                                    tint = if (isFav) Color(0xFFFF5C8A) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onDownloadPost(post) },
+                                enabled = !isDownloading
+                            ) {
+                                if (isDownloading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                                        contentDescription = "Télécharger",
+                                        tint = if (isDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isLoadingMore) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showBackToTop,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            SmallFloatingActionButton(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = CircleShape
+            ) {
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Retour en haut")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApiSetupPromptCard(
+    message: String?,
+    onOpenApiSetup: () -> Unit,
+    onOpenWebMode: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Key,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Clé API Rule34 (100% gratuite)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Aucun abonnement requis",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Text(
+                    text = message ?: "rule34.xxx demande désormais un User ID + une clé API gratuits pour accéder à son API rapide.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = "1. Connecte-toi à ton compte gratuit rule34.xxx\n2. L'app récupère ta clé automatiquement en 1 clic\n3. Profite de la grille fluide, vidéos HD, favoris et téléchargements illimités !",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Button(
+                    onClick = onOpenApiSetup,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Récupérer ma clé API (gratuit)")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenWebMode,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Mode Web", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Réessayer", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
