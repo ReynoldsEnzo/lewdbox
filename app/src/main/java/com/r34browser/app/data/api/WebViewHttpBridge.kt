@@ -10,8 +10,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.r34browser.app.data.security.WebViewHostPolicy
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,16 +37,23 @@ data class WebViewFetchResult(
  * Because Chromium WebView shares the exact TLS JA4 fingerprint, native User-Agent,
  * Sec-Ch-Ua headers, and CookieManager cf_clearance cookie earned during verification,
  * Cloudflare-protected APIs (nhentai, HentaiFox, IMHentai) work seamlessly natively.
+ *
+ * Security & memory hygiene:
+ * - Enforces HTTPS + WebViewHostPolicy allowlist before loading or fetching.
+ * - Disallows mixed HTTP/HTTPS content.
+ * - Automatically destroys the offscreen WebView after 60s of inactivity.
  */
 class WebViewHttpBridge(private val appContext: Context) {
 
     private val mutex = Mutex()
     private val requestCounter = AtomicInteger(1)
     private val pendingFetches = ConcurrentHashMap<Int, CompletableDeferred<WebViewFetchResult>>()
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var webView: WebView? = null
     private var loadedOrigin: String? = null
     private var pageLoadDeferred: CompletableDeferred<Boolean>? = null
+    private var idleCleanupJob: Job? = null
 
     private inner class JsCallbackBridge {
         @JavascriptInterface
@@ -65,11 +78,20 @@ class WebViewHttpBridge(private val appContext: Context) {
             settings.databaseEnabled = true
             settings.loadsImagesAutomatically = false
             settings.blockNetworkImage = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             // IMPORTANT: Keep native WebView User-Agent so it matches Sec-Ch-Ua & Chromium TLS JA4!
             addJavascriptInterface(JsCallbackBridge(), "LewdBoxBridge")
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val scheme = request?.url?.scheme.orEmpty().lowercase()
+                    val host = request?.url?.host.orEmpty().lowercase()
+                    return scheme != "https" || !WebViewHostPolicy.isHostAllowed(host)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     runCatching { CookieManager.getInstance().flush() }
                     pageLoadDeferred?.complete(true)
@@ -89,11 +111,21 @@ class WebViewHttpBridge(private val appContext: Context) {
         }
     }
 
+    private fun scheduleIdleDestroy() {
+        idleCleanupJob?.cancel()
+        idleCleanupJob = cleanupScope.launch {
+            delay(60_000L)
+            resetOrigin()
+        }
+    }
+
     /**
      * Resets the cached origin and disposes the offscreen WebView so the next fetch
      * starts cleanly with fresh cookies after verification and avoids Chromium leaks.
      */
     suspend fun resetOrigin() = mutex.withLock {
+        idleCleanupJob?.cancel()
+        idleCleanupJob = null
         loadedOrigin = null
         val oldWebView = webView
         webView = null
@@ -111,8 +143,14 @@ class WebViewHttpBridge(private val appContext: Context) {
     }
 
     suspend fun fetch(url: String): WebViewFetchResult = mutex.withLock {
+        idleCleanupJob?.cancel()
         val uri = Uri.parse(url)
-        val origin = "${uri.scheme}://${uri.host}"
+        val scheme = uri.scheme.orEmpty().lowercase()
+        val host = uri.host.orEmpty().lowercase()
+        if (scheme != "https" || !WebViewHostPolicy.isHostAllowed(host)) {
+            throw SecurityException("Blocked WebView bridge request to disallowed host: $host")
+        }
+        val origin = "$scheme://$host"
 
         // Ensure the hidden WebView is parked on the same origin so fetch() is same-origin (no CORS)
         val originReady = withContext(Dispatchers.Main) {
@@ -133,6 +171,7 @@ class WebViewHttpBridge(private val appContext: Context) {
         }
 
         if (!originReady) {
+            scheduleIdleDestroy()
             throw IOException("WebView could not reach $origin (System DNS / VPN may be blocking this domain)")
         }
 
@@ -165,6 +204,7 @@ class WebViewHttpBridge(private val appContext: Context) {
 
         val result = withTimeoutOrNull(15_000L) { deferred.await() }
         pendingFetches.remove(reqId)
+        scheduleIdleDestroy()
         result ?: throw IOException("WebView fetch timed out for $origin")
     }
 }

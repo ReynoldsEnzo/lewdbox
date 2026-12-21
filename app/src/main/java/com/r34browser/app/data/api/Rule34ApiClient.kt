@@ -3,7 +3,6 @@ package com.r34browser.app.data.api
 import android.util.Xml
 import android.webkit.CookieManager
 import com.r34browser.app.data.model.ApiPostDto
-import com.r34browser.app.data.model.AppReleaseUpdate
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.Post
 import com.r34browser.app.data.model.PostComment
@@ -297,53 +296,6 @@ class Rule34ApiClient(
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    suspend fun checkGithubReleaseUpdate(currentVersionName: String): Result<AppReleaseUpdate> = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url("https://api.github.com/repos/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .get()
-                .build()
-            okHttpClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty().trim()
-                if (!res.isSuccessful) throw IOException("GitHub API HTTP ${res.code}")
-                val obj = json.parseToJsonElement(body).jsonObject
-                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { tag }
-                val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val notes = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val assets = obj["assets"] as? JsonArray
-                val apkUrl = assets?.firstNotNullOfOrNull { el ->
-                    val a = el as? JsonObject ?: return@firstNotNullOfOrNull null
-                    val dl = a["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    dl.takeIf { it.endsWith(".apk", ignoreCase = true) }
-                }
-                val isNewer = isRemoteVersionNewer(currentVersionName, tag.removePrefix("v"))
-                AppReleaseUpdate(
-                    tagName = tag,
-                    releaseName = name,
-                    htmlUrl = htmlUrl,
-                    apkDownloadUrl = apkUrl,
-                    notes = notes,
-                    isNewer = isNewer
-                )
-            }
-        }
-    }
-
-    private fun isRemoteVersionNewer(localVer: String, remoteVer: String): Boolean {
-        val lParts = localVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-        val rParts = remoteVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-        val maxLen = maxOf(lParts.size, rParts.size)
-        for (i in 0 until maxLen) {
-            val l = lParts.getOrElse(i) { 0 }
-            val r = rParts.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
-        }
-        return false
     }
 
     private suspend fun fetchDanbooruPosts(

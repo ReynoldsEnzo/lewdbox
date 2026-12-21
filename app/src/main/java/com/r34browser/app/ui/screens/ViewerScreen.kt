@@ -105,6 +105,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,7 +209,8 @@ fun ViewerScreen(
 ) {
     val posts = viewerContext.posts
     if (posts.isEmpty()) {
-        onBack()
+        LaunchedEffect(Unit) { onBack() }
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
         return
     }
 
@@ -1312,6 +1314,28 @@ private fun VideoPostPage(
     onToggleOverlay: () -> Unit
 ) {
     val context = LocalContext.current
+    if (!isActive) {
+        // Inactive adjacent pager page: show cached thumbnail instead of allocating a
+        // simultaneous MediaCodec hardware decoder (keeps max 1 active ExoPlayer).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(post.bestPreviewUrl)
+                    .crossfade(false)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
@@ -1327,6 +1351,10 @@ private fun VideoPostPage(
     var seekFeedback by remember(post.id) { mutableStateOf<String?>(null) }
     var gestureHudText by remember(post.id) { mutableStateOf<String?>(null) }
     var gestureHudIsBrightness by remember(post.id) { mutableStateOf(true) }
+
+    val currentIsActive by rememberUpdatedState(isActive)
+    val currentAutoPlay by rememberUpdatedState(autoPlay)
+    val currentVideoError by rememberUpdatedState(videoError)
 
     val exoPlayer = remember(post.id) {
         val dataSourceFactory = if (post.isLocalFile) {
@@ -1350,7 +1378,7 @@ private fun VideoPostPage(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
                 Lifecycle.Event.ON_RESUME -> {
-                    if (isActive && autoPlay && videoError == null) {
+                    if (currentIsActive && currentAutoPlay && currentVideoError == null) {
                         exoPlayer.play()
                     }
                 }

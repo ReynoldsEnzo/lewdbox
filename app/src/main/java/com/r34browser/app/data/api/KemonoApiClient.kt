@@ -179,8 +179,12 @@ class KemonoApiClient(
                 if (!tagsList.contains(t)) tagsList.add(t)
             }
 
-        val syntheticId = ("${source.name}_${service}_${user}_$rawId".hashCode().toLong() and 0x7FFFFFFFL) +
-            if (source == BooruSource.COOMER) 6_000_000_000L else 5_000_000_000L
+        // 60-bit deterministic synthetic ID in Kemono (3L shl 60) / Coomer (4L shl 60) namespace
+        val keySeed = "${source.name}_${service}_${user}_$rawId"
+        val h1 = keySeed.hashCode().toLong() and 0xFFFFFFFFL
+        val h2 = keySeed.reversed().hashCode().toLong() and 0xFFFFFFFL
+        val ns = if (source == BooruSource.COOMER) (4L shl 60) else (3L shl 60)
+        val syntheticId = ns or (h1 shl 28) or h2
 
         val postUrl = if (service.isNotBlank() && user.isNotBlank() && rawId.isNotBlank()) {
             "$host/$service/user/$user/post/$rawId"

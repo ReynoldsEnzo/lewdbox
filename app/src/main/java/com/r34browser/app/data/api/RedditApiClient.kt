@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -76,9 +78,10 @@ class RedditApiClient(
             fetchViaArcticShift(activeSub, searchTerms, arcticBefore, cursorKey)
         }
 
+        val sem = Semaphore(permits = 5)
         val parsed = coroutineScope {
             postObjects.map { postObj ->
-                async { parseRedditPost(postObj, activeSub, videosOnly) }
+                async { sem.withPermit { parseRedditPost(postObj, activeSub, videosOnly) } }
             }.awaitAll().filterNotNull()
         }
 
@@ -327,7 +330,10 @@ class RedditApiClient(
                 .forEach { add(it.lowercase()) }
         }.distinct()
 
-        val stableId = 800_000_000_000L + (abs(redditId.hashCode().toLong()) % 99_999_999L)
+        // 60-bit deterministic synthetic ID in Reddit namespace (2L shl 60)
+        val h1 = redditId.hashCode().toLong() and 0xFFFFFFFFL
+        val h2 = redditId.reversed().hashCode().toLong() and 0xFFFFFFFL
+        val stableId = (2L shl 60) or (h1 shl 28) or h2
         return Post(
             id = stableId,
             previewUrl = bestPreview.ifBlank { fileUrl },

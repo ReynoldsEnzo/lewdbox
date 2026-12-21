@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -224,10 +226,13 @@ class DoujinApiClient(
 
         if (ids.isEmpty()) return@withContext emptyList()
 
+        val sem = Semaphore(permits = 5)
         coroutineScope {
             ids.map { gid ->
                 async {
-                    runCatching { fetchHitomiGalleryJson(gid)?.let { parseHitomiSummary(it, gid, gg) } }.getOrNull()
+                    sem.withPermit {
+                        runCatching { fetchHitomiGalleryJson(gid)?.let { parseHitomiSummary(it, gid, gg) } }.getOrNull()
+                    }
                 }
             }.awaitAll().filterNotNull()
         }

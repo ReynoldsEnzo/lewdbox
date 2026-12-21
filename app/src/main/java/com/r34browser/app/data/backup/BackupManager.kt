@@ -104,18 +104,20 @@ class BackupManager(
     }
 
     suspend fun exportToJson(): String {
-        val favs = dao.observeFavorites().first()
-        val cols = dao.observeCollections().first()
-        val saved = dao.observeSavedSearches().first()
-        val doujinFavs = dao.observeDoujinFavorites().first()
-        val doujinProg = dao.observeDoujinProgress().first()
-        val followed = dao.observeFollowedCreators().first()
-        val settings = settingsRepository.settingsFlow.first()
-
-        val backupCols = cols.map { col ->
-            val posts = dao.observePostsInCollection(col.id).first()
-            BackupCollection(name = col.name, postIds = posts.map { it.id })
+        val (favs, backupCols, saved, doujinFavs, doujinProg, followed) = database.withTransaction {
+            val f = dao.observeFavorites().first()
+            val cols = dao.observeCollections().first()
+            val s = dao.observeSavedSearches().first()
+            val df = dao.observeDoujinFavorites().first()
+            val dp = dao.observeDoujinProgress().first()
+            val fc = dao.observeFollowedCreators().first()
+            val bCols = cols.map { col ->
+                val posts = dao.observePostsInCollection(col.id).first()
+                BackupCollection(name = col.name, postIds = posts.map { it.id })
+            }
+            BackupDbSnapshot(f, bCols, s, df, dp, fc)
         }
+        val settings = settingsRepository.settingsFlow.first()
 
         val payload = AppBackupPayload(
             favorites = favs.map {
@@ -261,17 +263,21 @@ class BackupManager(
             }
         }
 
-        if (payload.blacklist.isNotEmpty()) {
-            val currentBlacklist = settingsRepository.settingsFlow.first().blacklist
-            settingsRepository.setBlacklist((currentBlacklist + payload.blacklist).distinct())
-        }
-        payload.savedSubreddits.forEach { sub ->
-            settingsRepository.addSavedSubreddit(sub)
-        }
-        payload.searchPresets.forEach { preset ->
-            settingsRepository.addSearchPreset(preset)
-        }
+        settingsRepository.applyBackupSettings(
+            blacklist = payload.blacklist,
+            savedSubreddits = payload.savedSubreddits,
+            searchPresets = payload.searchPresets
+        )
 
         "Imported: ${payload.favorites.size} favorites, ${payload.collections.size} collections, ${payload.doujinFavorites.size} manga favs, ${payload.followedCreators.size} followed"
     }
+
+    private data class BackupDbSnapshot(
+        val favs: List<FavoritePostEntity>,
+        val backupCols: List<BackupCollection>,
+        val saved: List<SavedSearchEntity>,
+        val doujinFavs: List<DoujinFavoriteEntity>,
+        val doujinProg: List<DoujinProgressEntity>,
+        val followed: List<FollowedCreatorEntity>
+    )
 }

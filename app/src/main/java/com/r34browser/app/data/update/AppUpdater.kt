@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.r34browser.app.data.model.AppReleaseUpdate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -38,7 +39,7 @@ enum class InstallLaunchOutcome {
  * Self-contained GitHub Release self-updater:
  * 1. Checks /releases/latest for a newer tag + APK + SHA256SUMS.txt
  * 2. Streams the APK into cacheDir/updates/ with real-time progress
- * 3. Verifies SHA-256 checksum (deletes APK immediately on mismatch)
+ * 3. Strictly enforces SHA-256 checksum verification (fail-closed: deletes APK if missing or mismatched)
  * 4. Launches Android's native package installer via FileProvider
  */
 class AppUpdater(
@@ -50,17 +51,60 @@ class AppUpdater(
     companion object {
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest"
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+        private val SAFE_FILENAME_CHARS = Regex("[^A-Za-z0-9._\\-]")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        internal fun sanitizeApkFileName(rawName: String?, tagName: String): String {
+            val baseRaw = rawName?.substringAfterLast('/')?.substringAfterLast('\\')
+            val candidate = baseRaw
+                ?.replace("..", "")
+                ?.replace(SAFE_FILENAME_CHARS, "_")
+                ?.takeIf { it.endsWith(".apk", ignoreCase = true) && it.length > 4 && !it.startsWith(".") }
+            if (candidate != null) return candidate
+            val safeTag = tagName.replace("..", "").replace(SAFE_FILENAME_CHARS, "_").ifBlank { "latest" }
+            return "LewdBox-$safeTag.apk"
+        }
+
+        internal fun parseExpectedSha256(checksumFileBody: String, targetFileName: String): String? {
+            for (line in checksumFileBody.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.isBlank()) continue
+                val parts = trimmed.split(WHITESPACE_REGEX, limit = 2)
+                if (parts.size == 2) {
+                    val hash = parts[0].trim()
+                    val name = parts[1].trim().removePrefix("*").substringAfterLast('/')
+                    if (SHA256_HEX_REGEX.matches(hash) && name.equals(targetFileName, ignoreCase = true)) {
+                        return hash.lowercase()
+                    }
+                }
+            }
+            return null
+        }
+
+        internal fun isRemoteVersionNewer(localVer: String, remoteVer: String): Boolean {
+            val lParts = localVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+            val rParts = remoteVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+            val maxLen = maxOf(lParts.size, rParts.size)
+            for (i in 0 until maxLen) {
+                val l = lParts.getOrElse(i) { 0 }
+                val r = rParts.getOrElse(i) { 0 }
+                if (r > l) return true
+                if (r < l) return false
+            }
+            return false
+        }
     }
 
     suspend fun checkForUpdate(currentVersionName: String): Result<AppReleaseUpdate> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val req = Request.Builder()
                 .url(LATEST_RELEASE_API)
                 .header("Accept", "application/vnd.github+json")
                 .get()
                 .build()
 
-            okHttpClient.newCall(req).execute().use { res ->
+            val info = okHttpClient.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty().trim()
                 if (!res.isSuccessful) throw IOException("GitHub API HTTP ${res.code}")
                 val obj = json.parseToJsonElement(body).jsonObject
@@ -97,6 +141,11 @@ class AppUpdater(
                     isNewer = isRemoteVersionNewer(currentVersionName, tag.removePrefix("v"))
                 )
             }
+            Result.success(info)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -104,14 +153,18 @@ class AppUpdater(
         update: AppReleaseUpdate,
         onState: (UpdateInstallState) -> Unit
     ): Result<Pair<File, Boolean>> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val downloadUrl = update.apkDownloadUrl
                 ?: throw IOException("No APK file found in release ${update.tagName}")
-            val fileName = update.apkFileName?.takeIf { it.endsWith(".apk", ignoreCase = true) }
-                ?: "LewdBox-${update.tagName}.apk"
+            val shaUrl = update.sha256Url?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: throw IOException("Release ${update.tagName} is missing SHA256SUMS.txt — refusing unverified install.")
+
+            val fileName = sanitizeApkFileName(update.apkFileName, update.tagName)
 
             val updatesDir = File(context.cacheDir, "updates")
             if (!updatesDir.exists()) updatesDir.mkdirs()
+            val canonicalUpdatesDir = updatesDir.canonicalPath + File.separator
+
             // Clean up any older cached update APKs
             updatesDir.listFiles()?.forEach { old ->
                 if (old.isFile && old.name != fileName) old.delete()
@@ -119,6 +172,11 @@ class AppUpdater(
 
             val tmpFile = File(updatesDir, "$fileName.part")
             val finalFile = File(updatesDir, fileName)
+            if (!finalFile.canonicalPath.startsWith(canonicalUpdatesDir) ||
+                !tmpFile.canonicalPath.startsWith(canonicalUpdatesDir)
+            ) {
+                throw SecurityException("Invalid update file path")
+            }
             if (tmpFile.exists()) tmpFile.delete()
 
             onState(UpdateInstallState.Downloading(0f, 0L, 0L))
@@ -161,26 +219,26 @@ class AppUpdater(
                 tmpFile.delete()
             }
 
-            // Step 3: Verify SHA-256 integrity if SHA256SUMS.txt is published with the release
-            var shaVerified = false
-            val shaUrl = update.sha256Url
-            if (!shaUrl.isNullOrBlank()) {
-                onState(UpdateInstallState.Verifying)
-                val expectedHash = fetchExpectedSha256(shaUrl, fileName)
-                if (expectedHash != null) {
-                    val actualHash = computeSha256(finalFile)
-                    if (!actualHash.equals(expectedHash, ignoreCase = true)) {
-                        finalFile.delete()
-                        throw IOException("SHA-256 verification failed! The downloaded APK was deleted for your safety.")
-                    }
-                    shaVerified = true
-                }
+            // Step 3: Strict fail-closed SHA-256 integrity verification
+            onState(UpdateInstallState.Verifying)
+            val expectedHash = fetchExpectedSha256(shaUrl, fileName)
+            if (expectedHash == null) {
+                finalFile.delete()
+                throw IOException("Unable to verify SHA-256 checksum for $fileName — APK deleted for safety.")
+            }
+            val actualHash = computeSha256(finalFile)
+            if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                finalFile.delete()
+                throw IOException("SHA-256 mismatch! The downloaded APK was deleted for your safety.")
             }
 
-            onState(UpdateInstallState.ReadyToInstall(finalFile, shaVerified))
-            finalFile to shaVerified
-        }.onFailure { err ->
+            onState(UpdateInstallState.ReadyToInstall(finalFile, true))
+            Result.success(finalFile to true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (err: Throwable) {
             onState(UpdateInstallState.Error(err.message ?: "Update download failed"))
+            Result.failure(err)
         }
     }
 
@@ -214,20 +272,8 @@ class AppUpdater(
         val req = Request.Builder().url(shaUrl).get().build()
         okHttpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@use null
-            val lines = res.body?.string().orEmpty().lines()
-            for (line in lines) {
-                val trimmed = line.trim()
-                if (trimmed.isBlank()) continue
-                val parts = trimmed.split(Regex("\\s+"))
-                if (parts.size >= 2) {
-                    val hash = parts[0]
-                    val name = parts.last().removePrefix("*")
-                    if (hash.length == 64 && (name.equals(targetFileName, ignoreCase = true) || name.endsWith(".apk", ignoreCase = true))) {
-                        return@use hash
-                    }
-                }
-            }
-            null
+            val body = res.body?.string().orEmpty()
+            parseExpectedSha256(body, targetFileName)
         }
     }.getOrNull()
 
@@ -242,18 +288,5 @@ class AppUpdater(
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun isRemoteVersionNewer(localVer: String, remoteVer: String): Boolean {
-        val lParts = localVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-        val rParts = remoteVer.removePrefix("v").substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-        val maxLen = maxOf(lParts.size, rParts.size)
-        for (i in 0 until maxLen) {
-            val l = lParts.getOrElse(i) { 0 }
-            val r = rParts.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
-        }
-        return false
     }
 }

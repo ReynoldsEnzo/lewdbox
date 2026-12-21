@@ -31,9 +31,19 @@ class CoreLogicTest {
 
     @Test
     fun pinHasher_legacyPlaintextFallback_worksUntilUpgraded() {
+        assertTrue(PinHasher.isLegacyPlaintext("4242"))
+        assertFalse(PinHasher.isLegacyPlaintext(PinHasher.hashPin("4242")))
+        assertFalse(PinHasher.isLegacyPlaintext(""))
         assertTrue(PinHasher.verifyPin("4242", "4242"))
         assertFalse(PinHasher.verifyPin("0000", "4242"))
         assertEquals("", PinHasher.hashPin("   "))
+    }
+
+    @Test
+    fun pinHasher_rejectsOutOfBoundsIterations() {
+        // Reject downgrade (< 10_000 iterations) and DoS (> 1_000_000 iterations)
+        assertFalse(PinHasher.verifyPin("1234", "pbkdf2\$1\$00112233445566778899aabbccddeeff\$0011223344556677"))
+        assertFalse(PinHasher.verifyPin("1234", "pbkdf2\$99999999\$00112233445566778899aabbccddeeff\$0011223344556677"))
     }
 
     @Test

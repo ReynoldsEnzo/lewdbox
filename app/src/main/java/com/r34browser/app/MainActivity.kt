@@ -51,12 +51,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -132,7 +137,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         setContent {
-            val settings by viewModel.settings.collectAsState()
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
             R34BrowserTheme(
                 accentTheme = settings.accentTheme,
                 pureAmoledBlack = settings.pureAmoledBlack
@@ -163,19 +168,39 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     VaultLockGate(
                         hasPin = settings.customPin.isNotBlank(),
                         hasBiometric = settings.biometricLock,
+                        pinLockoutUntilMs = settings.pinLockoutUntilMs,
                         onSubmitPin = { entered ->
-                            when {
-                                PinHasher.verifyPin(entered, settings.customPin) -> {
+                            // Run 100k-iteration PBKDF2 verification off the main UI thread
+                            val matchResult = withContext(Dispatchers.Default) {
+                                when {
+                                    PinHasher.verifyPin(entered, settings.customPin) -> "REAL"
+                                    settings.decoyPin.isNotBlank() && PinHasher.verifyPin(entered, settings.decoyPin) -> "DECOY"
+                                    else -> null
+                                }
+                            }
+                            when (matchResult) {
+                                "REAL" -> {
+                                    viewModel.clearPinFailures()
+                                    if (PinHasher.isLegacyPlaintext(settings.customPin)) {
+                                        viewModel.upgradeLegacyPin(isDecoy = false, plaintextPin = entered)
+                                    }
                                     viewModel.setDecoySafeMode(false)
                                     isUnlocked = true
                                     true
                                 }
-                                settings.decoyPin.isNotBlank() && PinHasher.verifyPin(entered, settings.decoyPin) -> {
+                                "DECOY" -> {
+                                    viewModel.clearPinFailures()
+                                    if (PinHasher.isLegacyPlaintext(settings.decoyPin)) {
+                                        viewModel.upgradeLegacyPin(isDecoy = true, plaintextPin = entered)
+                                    }
                                     viewModel.setDecoySafeMode(true)
                                     isUnlocked = true
                                     true
                                 }
-                                else -> false
+                                else -> {
+                                    viewModel.recordPinFailure()
+                                    false
+                                }
                             }
                         },
                         onBiometricClick = { triggerBiometricAuth() }
@@ -294,18 +319,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 private fun VaultLockGate(
     hasPin: Boolean,
     hasBiometric: Boolean,
-    onSubmitPin: (String) -> Boolean,
+    pinLockoutUntilMs: Long,
+    onSubmitPin: suspend (String) -> Boolean,
     onBiometricClick: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var pinInput by remember { mutableStateOf("") }
     var wrongPin by remember { mutableStateOf(false) }
-    var failedAttempts by remember { mutableIntStateOf(0) }
-    var lockoutSecondsLeft by remember { mutableIntStateOf(0) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var lockoutSecondsLeft by remember(pinLockoutUntilMs) {
+        mutableIntStateOf(((pinLockoutUntilMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0))
+    }
 
-    LaunchedEffect(lockoutSecondsLeft) {
-        if (lockoutSecondsLeft > 0) {
-            kotlinx.coroutines.delay(1000L)
-            lockoutSecondsLeft -= 1
+    LaunchedEffect(pinLockoutUntilMs) {
+        while (true) {
+            val rem = ((pinLockoutUntilMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+            lockoutSecondsLeft = rem
+            if (rem <= 0) break
+            kotlinx.coroutines.delay(500L)
         }
     }
 
@@ -339,7 +370,7 @@ private fun VaultLockGate(
                             wrongPin = false
                         }
                     },
-                    enabled = lockoutSecondsLeft == 0,
+                    enabled = lockoutSecondsLeft == 0 && !isVerifying,
                     label = { Text("PIN Code") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -359,24 +390,31 @@ private fun VaultLockGate(
                 }
                 Button(
                     onClick = {
-                        if (lockoutSecondsLeft > 0) return@Button
-                        if (!onSubmitPin(pinInput)) {
-                            wrongPin = true
-                            pinInput = ""
-                            failedAttempts++
-                            if (failedAttempts >= 5) {
-                                lockoutSecondsLeft = 30
-                                failedAttempts = 0
+                        if (lockoutSecondsLeft > 0 || isVerifying || pinInput.isBlank()) return@Button
+                        val candidate = pinInput
+                        isVerifying = true
+                        scope.launch {
+                            val ok = onSubmitPin(candidate)
+                            isVerifying = false
+                            if (!ok) {
+                                wrongPin = true
+                                pinInput = ""
                             }
-                        } else {
-                            failedAttempts = 0
                         }
                     },
-                    enabled = lockoutSecondsLeft == 0 && pinInput.isNotBlank(),
+                    enabled = lockoutSecondsLeft == 0 && !isVerifying && pinInput.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(0.75f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Unlock")
+                    if (isVerifying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Unlock")
+                    }
                 }
             }
 
@@ -403,40 +441,40 @@ private fun R34BrowserRoot(
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val exploreState by viewModel.exploreState.collectAsState()
-    val reelsState by viewModel.reelsState.collectAsState()
-    val doujinState by viewModel.doujinState.collectAsState()
-    val doujinReaderState by viewModel.doujinReaderState.collectAsState()
-    val cloudflareWebUrl by viewModel.cloudflareWebUrl.collectAsState()
-    val settings by viewModel.settings.collectAsState()
-    val isDecoySafeMode by viewModel.isDecoySafeMode.collectAsState()
-    val favoriteIds by viewModel.favoriteIds.collectAsState()
-    val favorites by viewModel.favorites.collectAsState()
-    val collections by viewModel.collections.collectAsState()
-    val savedSearches by viewModel.savedSearches.collectAsState()
-    val searchHistory by viewModel.searchHistory.collectAsState()
-    val viewHistory by viewModel.viewHistory.collectAsState()
-    val followedCreators by viewModel.followedCreators.collectAsState()
-    val suggestions by viewModel.autocomplete.collectAsState()
-    val isLoadingSuggestions by viewModel.isLoadingAutocomplete.collectAsState()
-    val viewerContext by viewModel.viewerContext.collectAsState()
-    val commentsMap by viewModel.commentsMap.collectAsState()
-    val notesMap by viewModel.notesMap.collectAsState()
-    val tagCategoryCache by viewModel.tagCategoryCache.collectAsState()
-    val loadingCommentsPostId by viewModel.loadingCommentsPostId.collectAsState()
-    val downloadingIds by viewModel.downloadingPostIds.collectAsState()
-    val downloadedIds by viewModel.downloadedPostIds.collectAsState()
-    val downloadedMedia by viewModel.downloadedMedia.collectAsState()
-    val downloadedDoujins by viewModel.downloadedDoujins.collectAsState()
-    val downloadedDoujinKeys by viewModel.downloadedDoujinKeys.collectAsState()
-    val doujinFavorites by viewModel.doujinFavorites.collectAsState()
-    val doujinFavoriteKeys by viewModel.doujinFavoriteKeys.collectAsState()
-    val doujinProgressMap by viewModel.doujinProgressMap.collectAsState()
-    val activeDownloadTasks by viewModel.activeDownloadTasks.collectAsState()
-    val isImportingFavorites by viewModel.isImportingFavorites.collectAsState()
-    val storageBreakdown by viewModel.storageBreakdown.collectAsState()
-    val availableUpdate by viewModel.availableUpdate.collectAsState()
-    val updateInstallState by viewModel.updateInstallState.collectAsState()
+    val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
+    val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
+    val doujinState by viewModel.doujinState.collectAsStateWithLifecycle()
+    val doujinReaderState by viewModel.doujinReaderState.collectAsStateWithLifecycle()
+    val cloudflareWebUrl by viewModel.cloudflareWebUrl.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isDecoySafeMode by viewModel.isDecoySafeMode.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val savedSearches by viewModel.savedSearches.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+    val viewHistory by viewModel.viewHistory.collectAsStateWithLifecycle()
+    val followedCreators by viewModel.followedCreators.collectAsStateWithLifecycle()
+    val suggestions by viewModel.autocomplete.collectAsStateWithLifecycle()
+    val isLoadingSuggestions by viewModel.isLoadingAutocomplete.collectAsStateWithLifecycle()
+    val viewerContext by viewModel.viewerContext.collectAsStateWithLifecycle()
+    val commentsMap by viewModel.commentsMap.collectAsStateWithLifecycle()
+    val notesMap by viewModel.notesMap.collectAsStateWithLifecycle()
+    val tagCategoryCache by viewModel.tagCategoryCache.collectAsStateWithLifecycle()
+    val loadingCommentsPostId by viewModel.loadingCommentsPostId.collectAsStateWithLifecycle()
+    val downloadingIds by viewModel.downloadingPostIds.collectAsStateWithLifecycle()
+    val downloadedIds by viewModel.downloadedPostIds.collectAsStateWithLifecycle()
+    val downloadedMedia by viewModel.downloadedMedia.collectAsStateWithLifecycle()
+    val downloadedDoujins by viewModel.downloadedDoujins.collectAsStateWithLifecycle()
+    val downloadedDoujinKeys by viewModel.downloadedDoujinKeys.collectAsStateWithLifecycle()
+    val doujinFavorites by viewModel.doujinFavorites.collectAsStateWithLifecycle()
+    val doujinFavoriteKeys by viewModel.doujinFavoriteKeys.collectAsStateWithLifecycle()
+    val doujinProgressMap by viewModel.doujinProgressMap.collectAsStateWithLifecycle()
+    val activeDownloadTasks by viewModel.activeDownloadTasks.collectAsStateWithLifecycle()
+    val isImportingFavorites by viewModel.isImportingFavorites.collectAsStateWithLifecycle()
+    val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val updateInstallState by viewModel.updateInstallState.collectAsStateWithLifecycle()
     var exploreScrollToTopTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {

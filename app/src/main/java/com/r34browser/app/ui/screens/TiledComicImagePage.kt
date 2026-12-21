@@ -96,7 +96,9 @@ private class DecodedComicSession(
     private val decoder: BitmapRegionDecoder
 ) {
     private val lock = Any()
-    private val tileCache = object : LruCache<Int, Bitmap>(48 * 1024) {
+    private val maxCacheKb = ((Runtime.getRuntime().maxMemory() / 1024L).toInt() / 16)
+        .coerceIn(10 * 1024, 20 * 1024)
+    private val tileCache = object : LruCache<Int, Bitmap>(maxCacheKb) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount / 1024
     }
 

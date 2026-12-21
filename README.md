@@ -5,11 +5,11 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
 [![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-4ade80?style=for-the-badge&logo=android&logoColor=0a210b)](https://github.com/reynoldsenzobeta-dotcom/r34-browser-android/releases/latest)
 ![Vibe Coded](https://img.shields.io/badge/Built%20with-Vibe%20Coding-a855f7?style=for-the-badge)
 
-> **Note:** This app is vibe-coded with AI assistance. Everything is tested on real Android hardware before release, and bug reports, feature requests, or pull requests are always welcome!
+> **Note:** This app is vibe-coded with AI assistance. Automated JVM unit tests, Android Lint, and signed APK builds run in GitHub Actions CI on every push and release tag — bug reports, feature requests, and pull requests are always welcome!
 
 ---
 
-## Features (v2.4.0)
+## Features (v2.5.0)
 
 - **Unified Multi-Source Explorer (11 Sources + Cross-Search)**: Switch in one tap between **Rule34.xxx** (sorted by **Top Score** by default), **RedGIFs** (native API v2 HD video with sound), **Reddit** (browse any `r/...` subreddit, pinned subreddits, full multi-image galleries, native `v.redd.it` HLS audio, automatic RedGIFs resolution, and automatic Arctic Shift mirror fallback on VPN/403), **Danbooru** (with translated bubble notes via `notes.json`), **Yande.re**, **Konachan**, **e621** (full HD MP4 video support), **Xbooru**, **Gelbooru**, **Kemono**, and **Coomer** — or enable **All-Sources Cross-Search** to query 6 sources simultaneously!
 - **Discovery, Presets & Batch Actions**:
@@ -30,7 +30,7 @@ A **100% free, open-source, ad-free, subscription-free** all-in-one Android NSFW
   - **Volume button navigation (`+` / `−`)** across Viewer, Reels, and Manga Reader.
   - **Optional Web Mode toggle** (hidden by default; enable in Settings if desired).
   - **Panic Shake gesture** (shake phone firmly to immediately lock and hide the app).
-  - **Hardened Double-PIN Vault & Privacy**: Salted **PBKDF2-HMAC-SHA256** PIN storage (masked input, 5-attempt brute-force lockout, automatic background re-lock), strict **Decoy Safe Mode** (isolated SFW feed, hides Manga tab, API keys, PINs, Backups, and private vault storage), `android:allowBackup="false"` (blocks Google Drive cloud backup), biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, atomic full-state JSON backup export/import, and **1-tap in-app GitHub Release self-updater** (streaming progress bar, automatic **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
+  - **Hardened Double-PIN Vault & Privacy**: Background-thread salted **PBKDF2-HMAC-SHA256** PIN verification (masked input, persistent DataStore 5-attempt lockout, automatic background re-lock, transparent legacy PIN upgrade), strict **Decoy Safe Mode** (blocks `rating:*` bypasses and persistent Room writes, hides Manga tab, API keys, PINs, Backups, and private vault storage), `android:allowBackup="false"` (blocks Google Drive cloud backup), biometric fingerprint unlock, **Discreet Launcher Icon** (*"Notes"*), `FLAG_SECURE` recent-apps privacy screen, global tag blacklist, **5 Accent Themes + Pure AMOLED Black (`#000000`)**, atomic full-state JSON backup export/import, and **fail-closed 1-tap GitHub Release self-updater** (streaming progress bar, mandatory exact-filename **SHA-256 checksum verification** via `SHA256SUMS.txt`, and native Android APK installer).
 
 ---
 

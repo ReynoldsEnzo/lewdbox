@@ -48,8 +48,8 @@ object DohDns : Dns {
     private val bootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(Dns.SYSTEM)
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -74,6 +74,9 @@ object DohDns : Dns {
         }
 
         // Coalesce concurrent lookups for the same host so parallel image loads share one DoH call
+        if (hostLocks.size > MAX_CACHE_ENTRIES * 2) {
+            hostLocks.keys.filterNot { cache.containsKey(it) }.forEach { hostLocks.remove(it) }
+        }
         val lock = hostLocks.computeIfAbsent(cleanHost) { Any() }
         synchronized(lock) {
             val freshNow = System.currentTimeMillis()
@@ -83,10 +86,9 @@ object DohDns : Dns {
                 }
             }
 
-            // Try Cloudflare 1.1.1.1 -> Cloudflare 1.0.0.1 -> Google 8.8.8.8 via direct HTTPS IP
+            // Try Cloudflare 1.1.1.1 -> Google 8.8.8.8 via direct HTTPS IP (capped latency before system fallback)
             val endpoints = listOf(
                 "https://1.1.1.1/dns-query",
-                "https://1.0.0.1/dns-query",
                 "https://8.8.8.8/resolve"
             )
 

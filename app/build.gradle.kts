@@ -31,8 +31,8 @@ android {
         applicationId = "com.r34browser.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.4.0"
+        versionCode = 20
+        versionName = "2.5.0"
 
         val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
         val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
@@ -50,8 +50,14 @@ android {
             val storePass = propOrEnv("signing.storePassword", "RELEASE_STORE_PASSWORD")
             val alias = propOrEnv("signing.keyAlias", "RELEASE_KEY_ALIAS")
             val keyPass = propOrEnv("signing.keyPassword", "RELEASE_KEY_PASSWORD")
-            val keystoreFile = if (storePath.isNotBlank()) file(storePath) else null
-            if (keystoreFile != null && keystoreFile.exists() && storePass.isNotBlank() && alias.isNotBlank()) {
+            if (storePath.isNotBlank()) {
+                val keystoreFile = file(storePath)
+                if (!keystoreFile.exists()) {
+                    throw GradleException("Configured release keystore file does not exist: ${keystoreFile.absolutePath}")
+                }
+                if (storePass.isBlank() || alias.isBlank()) {
+                    throw GradleException("Release keystore configured without storePassword or keyAlias")
+                }
                 storeFile = keystoreFile
                 storePassword = storePass
                 keyAlias = alias
@@ -93,6 +99,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 
     packaging {

@@ -69,8 +69,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 data class ExploreUiState(
@@ -319,8 +322,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val parts = mutableListOf<String>()
         parts.addAll(state.queryTags.filter { it.isNotBlank() })
 
-        // Decoy vault safe mode forces SFW rating
-        if (_isDecoySafeMode.value && parts.none { it.startsWith("rating:", ignoreCase = true) }) {
+        // Decoy vault safe mode strips any user-entered rating override and strictly enforces rating:safe
+        if (_isDecoySafeMode.value) {
+            parts.removeAll { token ->
+                val lower = token.lowercase().removePrefix("-")
+                lower.startsWith("rating:")
+            }
             parts.add("rating:safe")
         }
 
@@ -572,12 +579,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Interleave round-robin across sources so results feel rich and balanced
         val interleaved = mutableListOf<Post>()
-        val seenIds = HashSet<Long>()
+        val seenKeys = HashSet<String>()
         val maxLen = buckets.maxOf { it.size }
         for (i in 0 until maxLen) {
             for (bucket in buckets) {
                 val p = bucket.getOrNull(i) ?: continue
-                if (seenIds.add(p.id)) {
+                if (seenKeys.add("${p.booruSource.name}:${p.id}")) {
                     interleaved.add(p)
                 }
             }
@@ -1174,7 +1181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applySearchTags(tags: List<String>) {
         val cleaned = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         _exploreState.update { it.copy(queryTags = cleaned, endReached = false) }
-        if (cleaned.isNotEmpty()) {
+        if (cleaned.isNotEmpty() && !_isDecoySafeMode.value) {
             viewModelScope.launch {
                 dao.upsertSearchHistory(SearchHistoryEntity(query = cleaned.joinToString(" ")))
             }
@@ -1251,7 +1258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun recordPostView(post: Post) {
-        if (!settings.value.recordHistory || post.isLocalFile) return
+        if (_isDecoySafeMode.value || !settings.value.recordHistory || post.isLocalFile) return
         viewModelScope.launch {
             dao.upsertViewHistory(post.toViewHistoryEntity())
         }
@@ -1307,7 +1314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(post: Post) {
-        if (post.isLocalFile) return
+        if (post.isLocalFile || _isDecoySafeMode.value) return
         viewModelScope.launch {
             val isFav = favoriteIds.value.contains(post.id)
             if (isFav) {
@@ -1321,6 +1328,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addMultipleToFavorites(posts: List<Post>) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val valid = posts.filterNot { it.isLocalFile }
             valid.forEach { dao.upsertFavorite(it.toFavoriteEntity()) }
@@ -1329,6 +1337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addMultipleToCollection(posts: List<Post>, collectionId: Long, collectionName: String) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             val valid = posts.filterNot { it.isLocalFile }
             valid.forEach { post ->
@@ -1340,6 +1349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun captureVideoSnapshot(post: Post, positionMs: Long) {
+        if (_isDecoySafeMode.value) return
         viewModelScope.launch {
             _snackbarEvents.tryEmit("Capturing HD video frame...")
             val res = downloader.saveVideoFrameSnapshot(post, positionMs, settings.value.hideFromGallery)
@@ -1353,7 +1363,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadPost(post: Post) {
-        if (post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
+        if (_isDecoySafeMode.value || post.isLocalFile || _downloadingPostIds.value.contains(post.id)) return
         viewModelScope.launch {
             _downloadingPostIds.update { it + post.id }
             val result = downloader.downloadPost(post, settings.value.hideFromGallery)
@@ -1368,29 +1378,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadMultiplePosts(posts: List<Post>) {
+        if (_isDecoySafeMode.value) return
         val targets = posts.filterNot { it.isLocalFile || _downloadingPostIds.value.contains(it.id) }
         if (targets.isEmpty()) return
         val batchKey = "batch_${System.currentTimeMillis()}"
         viewModelScope.launch {
+            val hideFromGallery = settingsRepo.settingsFlow.first().hideFromGallery
             _snackbarEvents.tryEmit("Downloading ${targets.size} file(s)...")
             _activeDownloadTasks.update {
                 it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", 0, targets.size))
             }
-            var okCount = 0
-            targets.forEachIndexed { idx, post ->
-                _downloadingPostIds.update { it + post.id }
-                val res = downloader.downloadPost(post, settings.value.hideFromGallery)
-                _downloadingPostIds.update { it - post.id }
-                res.onSuccess { outcome ->
-                    dao.upsertDownloadedMedia(outcome.entity)
-                    okCount++
-                }
-                _activeDownloadTasks.update {
-                    it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", idx + 1, targets.size))
-                }
+            val okCount = AtomicInteger(0)
+            val completedCount = AtomicInteger(0)
+            val sem = Semaphore(permits = 3)
+            coroutineScope {
+                targets.map { post ->
+                    async {
+                        sem.withPermit {
+                            _downloadingPostIds.update { it + post.id }
+                            val res = downloader.downloadPost(post, hideFromGallery)
+                            _downloadingPostIds.update { it - post.id }
+                            res.onSuccess { outcome ->
+                                dao.upsertDownloadedMedia(outcome.entity)
+                                okCount.incrementAndGet()
+                            }
+                            val done = completedCount.incrementAndGet()
+                            _activeDownloadTasks.update {
+                                it + (batchKey to DownloadTaskProgress(batchKey, "Batch of ${targets.size} files", done, targets.size))
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
             _activeDownloadTasks.update { it - batchKey }
-            _snackbarEvents.tryEmit("Downloaded $okCount / ${targets.size} file(s)")
+            _snackbarEvents.tryEmit("Downloaded ${okCount.get()} / ${targets.size} file(s)")
         }
     }
 
@@ -1423,6 +1444,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createCollection(name: String) {
+        if (_isDecoySafeMode.value) return
         val clean = name.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
@@ -1445,7 +1467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dao.observeCollectionIdsForPost(postId).map { it.toSet() }
 
     fun togglePostInCollection(post: Post, collectionId: Long, currentlyIn: Boolean) {
-        if (post.isLocalFile) return
+        if (post.isLocalFile || _isDecoySafeMode.value) return
         viewModelScope.launch {
             if (currentlyIn) {
                 dao.removePostFromCollection(collectionId, post.id)
@@ -1457,6 +1479,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveSearch(label: String, query: String) {
+        if (_isDecoySafeMode.value) return
         val q = query.trim()
         if (q.isBlank()) return
         viewModelScope.launch {
@@ -1608,9 +1631,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setPanicShakeEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPanicShakeEnabled(enabled) }
     fun setVaultPins(realPin: String, decoyPin: String) = viewModelScope.launch {
         settingsRepo.setVaultPins(realPin, decoyPin)
+        settingsRepo.clearPinFailures()
         _snackbarEvents.tryEmit(
             if (realPin.isBlank()) "PIN lock disabled" else "PIN codes saved"
         )
+    }
+
+    fun recordPinFailure() = viewModelScope.launch {
+        settingsRepo.recordPinFailure()
+    }
+
+    fun clearPinFailures() = viewModelScope.launch {
+        settingsRepo.clearPinFailures()
+    }
+
+    fun upgradeLegacyPin(isDecoy: Boolean, plaintextPin: String) = viewModelScope.launch {
+        settingsRepo.upgradeLegacyPin(isDecoy, plaintextPin)
     }
     fun setAccentTheme(theme: AccentTheme) = viewModelScope.launch { settingsRepo.setAccentTheme(theme) }
     fun setPureAmoledBlack(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPureAmoledBlack(enabled) }

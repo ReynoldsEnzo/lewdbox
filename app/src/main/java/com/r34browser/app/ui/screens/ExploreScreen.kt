@@ -2,6 +2,7 @@ package com.r34browser.app.ui.screens
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -969,6 +970,40 @@ private fun isOnWifi(context: Context): Boolean {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
 }
 
+@Composable
+private fun rememberIsOnWifi(context: Context): Boolean {
+    var onWifi by remember(context) { mutableStateOf(isOnWifi(context)) }
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            onDispose { }
+        } else {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    onWifi = isOnWifi(context)
+                }
+
+                override fun onLost(network: Network) {
+                    onWifi = isOnWifi(context)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    onWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                }
+            }
+            val registered = runCatching {
+                cm.registerDefaultNetworkCallback(callback)
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
+    return onWifi
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PostsStaggeredGrid(
@@ -1005,9 +1040,12 @@ fun PostsStaggeredGrid(
         }
     }
 
-    val previewAllowed = remember(enableVideoPreview, videoPreviewWifiOnly) {
-        enableVideoPreview && (!videoPreviewWifiOnly || isOnWifi(context))
+    val isWifiConnected = if (enableVideoPreview && videoPreviewWifiOnly) {
+        rememberIsOnWifi(context)
+    } else {
+        true
     }
+    val previewAllowed = enableVideoPreview && (!videoPreviewWifiOnly || isWifiConnected)
 
     val previewPlayer = remember(previewAllowed) {
         if (!previewAllowed) {
@@ -1102,7 +1140,7 @@ fun PostsStaggeredGrid(
             verticalItemSpacing = 6.dp,
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(posts, key = { _, post -> "${post.id}_${post.isLocalFile}" }) { index, post ->
+            itemsIndexed(posts, key = { _, post -> "${post.booruSource.name}_${post.id}_${post.isLocalFile}" }) { index, post ->
                 PostGridCard(
                     post = post,
                     isFavorite = favoriteIds.contains(post.id),

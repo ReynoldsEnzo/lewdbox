@@ -329,9 +329,7 @@ fun WebModeScreen(
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val scheme = request?.url?.scheme.orEmpty().lowercase()
-                                if (cloudflareVerifyMode && scheme == "https") {
-                                    return false
-                                }
+                                if (scheme != "https") return true
                                 val host = request?.url?.host.orEmpty().lowercase()
                                 return !WebViewHostPolicy.isHostAllowed(host)
                             }

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.r34browser.app.BuildConfig
@@ -67,6 +68,8 @@ data class AppSettings(
     val panicShakeEnabled: Boolean = false,
     val customPin: String = "",
     val decoyPin: String = "",
+    val failedPinAttempts: Int = 0,
+    val pinLockoutUntilMs: Long = 0L,
     val accentTheme: AccentTheme = AccentTheme.MINT,
     val pureAmoledBlack: Boolean = false,
     val defaultMinScore: Int = 0,
@@ -120,6 +123,8 @@ class SettingsRepository(private val context: Context) {
         val PANIC_SHAKE = booleanPreferencesKey("panic_shake")
         val CUSTOM_PIN = stringPreferencesKey("custom_pin")
         val DECOY_PIN = stringPreferencesKey("decoy_pin")
+        val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val PURE_AMOLED = booleanPreferencesKey("pure_amoled")
         val DEFAULT_MIN_SCORE = intPreferencesKey("default_min_score")
@@ -196,6 +201,8 @@ class SettingsRepository(private val context: Context) {
             panicShakeEnabled = prefs[Keys.PANIC_SHAKE] ?: false,
             customPin = prefs[Keys.CUSTOM_PIN].orEmpty(),
             decoyPin = prefs[Keys.DECOY_PIN].orEmpty(),
+            failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+            pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L,
             accentTheme = accentTheme,
             pureAmoledBlack = prefs[Keys.PURE_AMOLED] ?: false,
             defaultMinScore = prefs[Keys.DEFAULT_MIN_SCORE] ?: 0,
@@ -411,10 +418,79 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun recordPinFailure(maxAttempts: Int = 5, lockoutDurationMs: Long = 30_000L) {
+        context.dataStore.edit { prefs ->
+            val nextAttempts = (prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0) + 1
+            if (nextAttempts >= maxAttempts) {
+                prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+                prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = System.currentTimeMillis() + lockoutDurationMs
+            } else {
+                prefs[Keys.FAILED_PIN_ATTEMPTS] = nextAttempts
+            }
+        }
+    }
+
+    suspend fun clearPinFailures() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun upgradeLegacyPin(isDecoy: Boolean, plaintextPin: String) {
+        val hashed = PinHasher.hashPin(plaintextPin)
+        if (hashed.isBlank()) return
+        context.dataStore.edit { prefs ->
+            if (isDecoy) {
+                prefs[Keys.DECOY_PIN] = hashed
+            } else {
+                prefs[Keys.CUSTOM_PIN] = hashed
+            }
+        }
+    }
+
+    /**
+     * Atomically applies restored backup preferences in a single DataStore disk write.
+     */
+    suspend fun applyBackupSettings(
+        blacklist: List<String>,
+        savedSubreddits: List<String>,
+        searchPresets: List<SearchPreset>
+    ) {
+        context.dataStore.edit { prefs ->
+            if (blacklist.isNotEmpty()) {
+                val existing = (prefs[Keys.BLACKLIST] ?: "ai_generated scat gore")
+                    .split(SPLIT_REGEX).map { it.trim() }.filter { it.isNotBlank() }
+                prefs[Keys.BLACKLIST] = (existing + blacklist).distinct().joinToString(" ")
+            }
+            if (savedSubreddits.isNotEmpty()) {
+                val existingSubs = (prefs[Keys.SAVED_SUBREDDITS]
+                    ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
+                    .split(SPLIT_REGEX).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
+                val cleanIncoming = savedSubreddits.map { it.trim().removePrefix("r/").removePrefix("/r/").trim('/') }
+                    .filter { it.isNotBlank() }
+                prefs[Keys.SAVED_SUBREDDITS] = (existingSubs + cleanIncoming).distinctBy { it.lowercase() }.joinToString(" ")
+            }
+            if (searchPresets.isNotEmpty()) {
+                val existingPresets = prefs[Keys.SEARCH_PRESETS]?.let { raw ->
+                    runCatching { json.decodeFromString<List<SearchPreset>>(raw) }.getOrNull()
+                } ?: AppSettings.DEFAULT_SEARCH_PRESETS
+                val merged = (searchPresets + existingPresets)
+                    .distinctBy { it.label.lowercase() }
+                    .take(16)
+                prefs[Keys.SEARCH_PRESETS] = json.encodeToString(merged)
+            }
+        }
+    }
+
     companion object {
+        private val SPLIT_REGEX = Regex("[\\s,]+")
+        private val API_KEY_REGEX = Regex("api_key=([A-Za-z0-9_\\-]+)")
+        private val USER_ID_REGEX = Regex("user_id=([0-9]+)")
+
         fun parseCredentialsString(raw: String): Pair<String, String>? {
-            val apiKeyMatch = Regex("api_key=([A-Za-z0-9_\\-]+)").find(raw)
-            val userIdMatch = Regex("user_id=([0-9]+)").find(raw)
+            val apiKeyMatch = API_KEY_REGEX.find(raw)
+            val userIdMatch = USER_ID_REGEX.find(raw)
             if (apiKeyMatch != null && userIdMatch != null) {
                 return userIdMatch.groupValues[1] to apiKeyMatch.groupValues[1]
             }

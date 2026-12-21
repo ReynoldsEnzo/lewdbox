@@ -34,10 +34,10 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
-      - name: Run JVM Unit Tests
+      - name: Run JVM Unit Tests & Android Lint
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --no-daemon
+          ./gradlew testDebugUnitTest lintDebug --no-daemon
 
       - name: Prepare Release Keystore (if configured in secrets)
         env:
@@ -46,6 +46,8 @@ jobs:
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/release.keystore
             echo "RELEASE_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64 secret is not configured; APK will be signed with the default debug key."
           fi
 
       - name: Build Release APK

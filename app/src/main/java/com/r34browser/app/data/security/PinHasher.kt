@@ -13,7 +13,14 @@ import javax.crypto.spec.PBEKeySpec
 object PinHasher {
     private const val PREFIX = "pbkdf2"
     private const val ITERATIONS = 100_000
+    private const val MIN_ITERATIONS = 10_000
+    private const val MAX_ITERATIONS = 1_000_000
     private const val KEY_LENGTH_BITS = 256
+
+    fun isLegacyPlaintext(stored: String): Boolean {
+        val clean = stored.trim()
+        return clean.isNotEmpty() && !clean.startsWith("$PREFIX$")
+    }
 
     fun hashPin(pin: String): String {
         val clean = pin.trim()
@@ -40,16 +47,24 @@ object PinHasher {
         val parts = cleanStored.split('$')
         if (parts.size != 4) return false
         val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) return false
         val salt = parts[2].hexToBytes() ?: return false
         val expected = parts[3].hexToBytes() ?: return false
+        if (salt.isEmpty() || expected.isEmpty()) return false
         val actual = derive(cleanCandidate, salt, iterations)
         return MessageDigest.isEqual(actual, expected)
     }
 
     private fun derive(pin: String, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
-        val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return skf.generateSecret(spec).encoded
+        val chars = pin.toCharArray()
+        val spec = PBEKeySpec(chars, salt, iterations, KEY_LENGTH_BITS)
+        return try {
+            val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            skf.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
