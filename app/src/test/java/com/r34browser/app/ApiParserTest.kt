@@ -1,5 +1,6 @@
 package com.r34browser.app
 
+import com.r34browser.app.data.api.RedGifsApiClient
 import com.r34browser.app.data.model.ApiPostDto
 import com.r34browser.app.data.model.BooruSource
 import com.r34browser.app.data.model.MediaFilter
@@ -95,5 +96,37 @@ class ApiParserTest {
         assertEquals("https://yande.re/post/show/42", base.copy(booruSource = BooruSource.YANDERE).webUrl)
         assertEquals("https://konachan.com/post/show/42", base.copy(booruSource = BooruSource.KONACHAN).webUrl)
         assertFalse(base.isLongStripComic)
+    }
+
+    @Test
+    fun redGifs_buildSearchUrl_usesQueryParamAndValidOrderValues() {
+        val searchUrl = RedGifsApiClient.buildSearchUrl(
+            query = "big_ass -excluded sort:score:desc",
+            sortMode = SortMode.TOP_SCORE,
+            page = 0,
+            count = 30
+        )
+        assertTrue(searchUrl.contains("query=big%20ass"))
+        assertFalse(searchUrl.contains("search_text="))
+        assertTrue(searchUrl.contains("order=top28"))
+
+        val recentUrl = RedGifsApiClient.buildSearchUrl(
+            query = "overwatch",
+            sortMode = SortMode.RECENT,
+            page = 1
+        )
+        assertTrue(recentUrl.contains("order=latest"))
+        assertFalse(recentUrl.contains("order=new"))
+        assertTrue(recentUrl.contains("query=overwatch"))
+        assertTrue(recentUrl.contains("page=2"))
+
+        // Empty query with MOST_UPDATED must fall back from trending -> top28
+        val emptyTrendingUrl = RedGifsApiClient.buildSearchUrl(
+            query = "",
+            sortMode = SortMode.MOST_UPDATED,
+            page = 0
+        )
+        assertTrue(emptyTrendingUrl.contains("order=top28"))
+        assertFalse(emptyTrendingUrl.contains("query="))
     }
 }

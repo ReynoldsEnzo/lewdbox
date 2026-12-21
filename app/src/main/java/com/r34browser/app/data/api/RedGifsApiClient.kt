@@ -87,41 +87,55 @@ class RedGifsApiClient(
         throw IOException("RedGIFs authentication failed")
     }
 
+    companion object {
+        internal fun buildSearchUrl(
+            query: String,
+            sortMode: SortMode,
+            page: Int,
+            count: Int = 30
+        ): String {
+            val cleanedQuery = query.trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() && !it.startsWith("-") && !it.startsWith("sort:") && !it.startsWith("score:") }
+                .joinToString(" ") { it.replace('_', ' ') }
+                .trim()
+
+            // RedGIFs API v2 valid order values: top28, top, latest, trending (note: "new" returns HTTP 400,
+            // and "trending" without a query returns empty results).
+            val order = when (sortMode) {
+                SortMode.TOP_SCORE -> "top28"
+                SortMode.RECENT -> "latest"
+                SortMode.MOST_UPDATED -> if (cleanedQuery.isNotBlank()) "trending" else "top28"
+                SortMode.RANDOM -> "top"
+            }
+
+            return "https://api.redgifs.com/v2/gifs/search".toHttpUrl().newBuilder()
+                .addQueryParameter("order", order)
+                .addQueryParameter("page", (page + 1).toString())
+                .addQueryParameter("count", count.coerceIn(10, 60).toString())
+                .apply {
+                    if (cleanedQuery.isNotBlank()) {
+                        addQueryParameter("query", cleanedQuery)
+                    }
+                }
+                .build()
+                .toString()
+        }
+    }
+
     suspend fun fetchPosts(
         query: String,
         sortMode: SortMode,
         page: Int,
         count: Int = 30
     ): List<Post> = withContext(Dispatchers.IO) {
-        val cleanedQuery = query.trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() && !it.startsWith("-") && !it.startsWith("sort:") && !it.startsWith("score:") }
-            .joinToString(" ")
-
-        val order = when (sortMode) {
-            SortMode.TOP_SCORE -> "top28"
-            SortMode.RECENT -> "new"
-            SortMode.MOST_UPDATED -> "trending"
-            SortMode.RANDOM -> "trending"
-        }
-
-        val url = "https://api.redgifs.com/v2/gifs/search".toHttpUrl().newBuilder()
-            .addQueryParameter("order", order)
-            .addQueryParameter("page", (page + 1).toString())
-            .addQueryParameter("count", count.coerceIn(10, 60).toString())
-            .apply {
-                if (cleanedQuery.isNotBlank()) {
-                    addQueryParameter("search_text", cleanedQuery)
-                }
-            }
-            .build()
-            .toString()
-
+        val url = buildSearchUrl(query = query, sortMode = sortMode, page = page, count = count)
         val body = executeAuthenticatedGet(url)
         if (!body.startsWith("{")) return@withContext emptyList()
         val root = json.parseToJsonElement(body).jsonObject
         val gifs = root["gifs"] as? JsonArray ?: return@withContext emptyList()
-        gifs.mapNotNull { el -> parseGifToPost(el as? JsonObject ?: return@mapNotNull null) }
+        val parsed = gifs.mapNotNull { el -> parseGifToPost(el as? JsonObject ?: return@mapNotNull null) }
+        if (sortMode == SortMode.RANDOM) parsed.shuffled() else parsed
     }
 
     suspend fun resolveRedGifsSlug(slug: String): Pair<String, String>? = withContext(Dispatchers.IO) {

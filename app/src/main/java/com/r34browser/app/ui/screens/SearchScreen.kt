@@ -75,9 +75,23 @@ private val QUICK_FILTER_TAGS = listOf(
     "-ai_generated" to "No AI"
 )
 
+private val REDGIFS_QUICK_TAGS = listOf(
+    "Amateur" to "Amateur",
+    "Big Ass" to "Big Ass",
+    "Blonde" to "Blonde",
+    "Hentai" to "Hentai",
+    "3D" to "3D",
+    "POV" to "POV",
+    "Blowjob" to "Blowjob",
+    "MILF" to "MILF"
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
+    activeSourceLabel: String,
+    useUnderscoreTags: Boolean,
+    isRedGifsSource: Boolean = false,
     initialTags: List<String>,
     suggestions: List<TagSuggestion>,
     isLoadingSuggestions: Boolean,
@@ -99,16 +113,18 @@ fun SearchScreen(
     }
 
     fun addTagToken(raw: String, exclude: Boolean = false) {
-        val clean = raw.trim().replace(" ", "_")
+        val trimmed = raw.trim()
+        val clean = if (useUnderscoreTags) trimmed.replace(" ", "_") else trimmed.replace("_", " ")
         if (clean.isBlank()) return
         val base = clean.removePrefix("-")
-        val token = if (exclude || clean.startsWith("-")) "-$base" else base
+        val token = if (useUnderscoreTags && (exclude || clean.startsWith("-"))) "-$base" else base
         selectedTags.removeAll { it.removePrefix("-").equals(base, ignoreCase = true) }
         selectedTags.add(token)
         inputText = ""
     }
 
     fun toggleTagPolarity(tag: String) {
+        if (!useUnderscoreTags) return
         val idx = selectedTags.indexOf(tag)
         if (idx >= 0) {
             selectedTags[idx] = if (tag.startsWith("-")) tag.removePrefix("-") else "-$tag"
@@ -117,9 +133,16 @@ fun SearchScreen(
 
     fun submitSearch() {
         if (inputText.isNotBlank()) {
-            inputText.trim().split(Regex("\\s+")).forEach { token ->
-                if (token.isNotBlank() && selectedTags.none { it.equals(token, ignoreCase = true) }) {
-                    selectedTags.add(token)
+            if (useUnderscoreTags) {
+                inputText.trim().split(Regex("\\s+")).forEach { token ->
+                    if (token.isNotBlank() && selectedTags.none { it.equals(token, ignoreCase = true) }) {
+                        selectedTags.add(token)
+                    }
+                }
+            } else {
+                val phrase = inputText.trim()
+                if (phrase.isNotBlank() && selectedTags.none { it.equals(phrase, ignoreCase = true) }) {
+                    selectedTags.add(phrase)
                 }
             }
             inputText = ""
@@ -143,7 +166,7 @@ fun SearchScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
-                text = "Tag Search",
+                text = "Search · $activeSourceLabel",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f)
             )
@@ -171,7 +194,15 @@ fun SearchScreen(
         OutlinedTextField(
             value = inputText,
             onValueChange = { inputText = it },
-            placeholder = { Text("Type a tag (e.g. zelda, animated, -ai_generated)...") },
+            placeholder = {
+                Text(
+                    if (useUnderscoreTags) {
+                        "Type a tag for $activeSourceLabel (e.g. zelda, animated)..."
+                    } else {
+                        "Search in $activeSourceLabel (e.g. amateur, big ass, 3d)..."
+                    }
+                )
+            },
             singleLine = true,
             leadingIcon = {
                 Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -218,7 +249,11 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Active tags (tap a tag to toggle include/exclude)",
+                        text = if (useUnderscoreTags) {
+                            "Active tags in $activeSourceLabel (tap to include/exclude)"
+                        } else {
+                            "Active search terms in $activeSourceLabel"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -307,15 +342,17 @@ fun SearchScreen(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { addTagToken(suggestion.value, exclude = true) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Remove,
-                                    contentDescription = "Exclude",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                            if (useUnderscoreTags) {
+                                IconButton(
+                                    onClick = { addTagToken(suggestion.value, exclude = true) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Remove,
+                                        contentDescription = "Exclude",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { addTagToken(suggestion.value, exclude = false) },
@@ -331,23 +368,37 @@ fun SearchScreen(
                     }
                 }
             } else {
-                // Quick filter chips
-                item {
-                    Text(
-                        text = "Quick Filters",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        QUICK_FILTER_TAGS.forEach { (tagValue, label) ->
-                            AssistChip(
-                                onClick = { addTagToken(tagValue, exclude = false) },
-                                label = { Text(label, fontSize = 12.sp) }
-                            )
+                // Quick filter chips (tailored per source)
+                val quickList = when {
+                    isRedGifsSource -> REDGIFS_QUICK_TAGS
+                    useUnderscoreTags -> QUICK_FILTER_TAGS
+                    else -> emptyList()
+                }
+                if (quickList.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = if (isRedGifsSource) "Popular on RedGIFs" else "Quick Filters",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            quickList.forEach { (tagValue, label) ->
+                                AssistChip(
+                                    onClick = {
+                                        if (isRedGifsSource) {
+                                            addTagToken(tagValue, exclude = false)
+                                            submitSearch()
+                                        } else {
+                                            addTagToken(tagValue, exclude = false)
+                                        }
+                                    },
+                                    label = { Text(label, fontSize = 12.sp) }
+                                )
+                            }
                         }
                     }
                 }

@@ -298,6 +298,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var doujinFetchJob: Job? = null
     private var reelsFetchJob: Job? = null
 
+    // Independent search query memory per source (and per subreddit / cross-search / manga source)
+    private val perSourceQueryTags = mutableMapOf<String, List<String>>()
+    private val perDoujinSourceQuery = mutableMapOf<DoujinSource, String>()
+
+    private fun searchScopeKey(
+        isCrossSearch: Boolean = _exploreState.value.isCrossSearch,
+        booru: BooruSource = settings.value.activeBooru,
+        subreddit: String = settings.value.activeSubreddit
+    ): String = when {
+        isCrossSearch -> "CROSS_SEARCH"
+        booru == BooruSource.REDDIT -> "REDDIT:${subreddit.trim().lowercase()}"
+        else -> booru.name
+    }
+
     init {
         viewModelScope.launch {
             val initial = settingsRepo.settingsFlow.first()
@@ -630,7 +644,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (_exploreState.value.isCrossSearch == target) return
-        _exploreState.update { it.copy(isCrossSearch = target, posts = emptyList(), endReached = false) }
+        val outgoingKey = searchScopeKey()
+        perSourceQueryTags[outgoingKey] = _exploreState.value.queryTags
+        val incomingKey = searchScopeKey(isCrossSearch = target)
+        val restoredTags = perSourceQueryTags[incomingKey].orEmpty()
+        _exploreState.update {
+            it.copy(isCrossSearch = target, queryTags = restoredTags, posts = emptyList(), endReached = false)
+        }
         _snackbarEvents.tryEmit(
             if (target) "Multi-Source Cross-Search enabled (6 sources)" else "Switched back to ${settings.value.activeBooru.label}"
         )
@@ -715,26 +735,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (settings.value.activeBooru == source && !_exploreState.value.isCrossSearch) return
         viewModelScope.launch {
+            val prevSettings = settingsRepo.settingsFlow.first()
+            val outgoingKey = searchScopeKey(
+                isCrossSearch = _exploreState.value.isCrossSearch,
+                booru = prevSettings.activeBooru,
+                subreddit = prevSettings.activeSubreddit
+            )
+            perSourceQueryTags[outgoingKey] = _exploreState.value.queryTags
+
             settingsRepo.setActiveBooru(source)
-            _exploreState.update { it.copy(isCrossSearch = false, posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            val incomingKey = searchScopeKey(
+                isCrossSearch = false,
+                booru = source,
+                subreddit = prevSettings.activeSubreddit
+            )
+            val restoredTags = perSourceQueryTags[incomingKey].orEmpty()
+            _exploreState.update {
+                it.copy(isCrossSearch = false, posts = emptyList(), queryTags = restoredTags, endReached = false)
+            }
             loadPosts(reset = true)
         }
     }
 
     fun selectSubreddit(subreddit: String) {
         viewModelScope.launch {
-            settingsRepo.setActiveSubreddit(subreddit)
-            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            val prevSub = settingsRepo.settingsFlow.first().activeSubreddit
+            perSourceQueryTags[searchScopeKey(isCrossSearch = false, booru = BooruSource.REDDIT, subreddit = prevSub)] =
+                _exploreState.value.queryTags
+            val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
+            settingsRepo.setActiveSubreddit(clean)
+            val restoredTags = perSourceQueryTags[
+                searchScopeKey(isCrossSearch = false, booru = BooruSource.REDDIT, subreddit = clean)
+            ].orEmpty()
+            _exploreState.update { it.copy(posts = emptyList(), queryTags = restoredTags, endReached = false) }
             loadPosts(reset = true)
         }
     }
 
     fun addSavedSubreddit(subreddit: String) {
         viewModelScope.launch {
-            settingsRepo.addSavedSubreddit(subreddit)
-            _exploreState.update { it.copy(posts = emptyList(), queryTags = emptyList(), endReached = false) }
+            val prevSub = settingsRepo.settingsFlow.first().activeSubreddit
+            perSourceQueryTags[searchScopeKey(isCrossSearch = false, booru = BooruSource.REDDIT, subreddit = prevSub)] =
+                _exploreState.value.queryTags
+            val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
+            settingsRepo.addSavedSubreddit(clean)
+            val restoredTags = perSourceQueryTags[
+                searchScopeKey(isCrossSearch = false, booru = BooruSource.REDDIT, subreddit = clean)
+            ].orEmpty()
+            _exploreState.update { it.copy(posts = emptyList(), queryTags = restoredTags, endReached = false) }
             loadPosts(reset = true)
-            _snackbarEvents.tryEmit("Added subreddit r/${subreddit.trim().removePrefix("r/")}")
+            _snackbarEvents.tryEmit("Added subreddit r/$clean")
         }
     }
 
@@ -754,6 +804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reelsFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
             val s = settingsRepo.settingsFlow.first()
+            perDoujinSourceQuery[s.activeDoujinSource] = targetQuery
             val effectiveBooru = if (_isDecoySafeMode.value &&
                 s.activeBooru in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)
             ) {
@@ -1015,6 +1066,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         doujinFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
             val s = settingsRepo.settingsFlow.first()
+            perDoujinSourceQuery[s.activeDoujinSource] = targetQuery
             _doujinState.update {
                 it.copy(
                     query = targetQuery,
@@ -1084,9 +1136,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActiveDoujinSource(source: DoujinSource) {
         viewModelScope.launch {
+            val prevSource = settingsRepo.settingsFlow.first().activeDoujinSource
+            perDoujinSourceQuery[prevSource] = _doujinState.value.query
             settingsRepo.setActiveDoujinSource(source)
-            _doujinState.update { it.copy(items = emptyList(), endReached = false) }
-            loadDoujins(reset = true)
+            val restoredQuery = perDoujinSourceQuery[source].orEmpty()
+            _doujinState.update { it.copy(query = restoredQuery, items = emptyList(), endReached = false) }
+            loadDoujins(reset = true, customQuery = restoredQuery)
         }
     }
 
@@ -1239,6 +1294,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applySearchTags(tags: List<String>) {
         val cleaned = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        perSourceQueryTags[searchScopeKey()] = cleaned
         _exploreState.update { it.copy(queryTags = cleaned, endReached = false) }
         if (cleaned.isNotEmpty() && !_isDecoySafeMode.value) {
             viewModelScope.launch {

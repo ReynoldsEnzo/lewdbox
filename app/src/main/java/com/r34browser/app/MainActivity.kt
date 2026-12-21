@@ -821,7 +821,21 @@ private fun R34BrowserRoot(
             }
 
             composable(Routes.SEARCH) {
+                val searchSourceLabel = when {
+                    exploreState.isCrossSearch -> "All Sources"
+                    settings.activeBooru == com.r34browser.app.data.model.BooruSource.REDDIT -> "r/${settings.activeSubreddit}"
+                    else -> settings.activeBooru.label
+                }
+                val isFreeTextSource = exploreState.isCrossSearch || settings.activeBooru in setOf(
+                    com.r34browser.app.data.model.BooruSource.REDGIFS,
+                    com.r34browser.app.data.model.BooruSource.REDDIT,
+                    com.r34browser.app.data.model.BooruSource.KEMONO,
+                    com.r34browser.app.data.model.BooruSource.COOMER
+                )
                 SearchScreen(
+                    activeSourceLabel = searchSourceLabel,
+                    useUnderscoreTags = !isFreeTextSource,
+                    isRedGifsSource = !exploreState.isCrossSearch && settings.activeBooru == com.r34browser.app.data.model.BooruSource.REDGIFS,
                     initialTags = exploreState.queryTags,
                     suggestions = suggestions,
                     isLoadingSuggestions = isLoadingSuggestions,
