@@ -401,7 +401,7 @@ fun WebModeScreen(
                         ) {
                             startUrl
                         } else {
-                            API_HOME_URL
+                            HOME_URL
                         }
                         loadUrl(safeStart)
                         webViewRef = this
