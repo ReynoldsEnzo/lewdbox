@@ -194,16 +194,31 @@ fun SettingsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Auto-Detect", fontSize = 12.sp)
                     }
-                    if (settings.showWebMode) {
-                        OutlinedButton(
-                            onClick = onOpenWebMode,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Web Mode", fontSize = 12.sp)
-                        }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://rule34.xxx/index.php?page=account&s=options"))
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Browser", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+                if (settings.showWebMode) {
+                    OutlinedButton(
+                        onClick = onOpenWebMode,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Web Mode", fontSize = 12.sp)
                     }
                 }
 

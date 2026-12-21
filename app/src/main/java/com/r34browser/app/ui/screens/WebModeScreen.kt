@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -171,23 +172,31 @@ fun WebModeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Sign in, then tap Detect on the Options page (bottom: API Access Credentials).",
+                        text = "Sign in, then open Options (bottom: API Access Credentials) and tap Detect.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
                     )
+                    OutlinedButton(
+                        onClick = { webViewRef?.loadUrl(API_OPTIONS_URL) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Options", fontSize = 11.sp)
+                    }
                     Button(
                         onClick = { scanPageForApiCredentials() },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Detect", fontSize = 12.sp)
+                        Text("Detect", fontSize = 11.sp)
                     }
                 }
             }
@@ -256,35 +265,55 @@ fun WebModeScreen(
                                     host.endsWith("reddit.com") ||
                                     host.endsWith("nhentai.net") ||
                                     host.endsWith("hentaifox.com") ||
+                                    host.endsWith("imhentai.xxx") ||
                                     host.endsWith("e-hentai.org") ||
                                     host.endsWith("gelbooru.com") ||
                                     host.endsWith("danbooru.donmai.us") ||
+                                    host.endsWith("yande.re") ||
                                     host.endsWith("e621.net") ||
                                     host.endsWith("realbooru.com") ||
+                                    host.endsWith("rule34.paheal.net") ||
+                                    host.endsWith("kemono.cr") ||
+                                    host.endsWith("kemono.su") ||
+                                    host.endsWith("coomer.st") ||
+                                    host.endsWith("coomer.su") ||
                                     host.contains("cloudflare") ||
                                     host.contains("hcaptcha") ||
                                     host.contains("turnstile") ||
+                                    host.contains("recaptcha") ||
+                                    host.endsWith("google.com") ||
+                                    host.endsWith("gstatic.com") ||
                                     host.contains("challenges.")
                                 return !allowed
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                currentUrl = url.orEmpty()
+                                val loadedUrl = url.orEmpty()
+                                currentUrl = loadedUrl
                                 runCatching { CookieManager.getInstance().flush() }
-                                if (!cloudflareVerifyMode) {
+                                // Only hide ad widgets in regular Web Mode (never hide #header or iframes during login/verification!)
+                                if (!cloudflareVerifyMode && !apiHelperMode) {
                                     view?.evaluateJavascript(
                                         """
                                         (function(){
                                             var style = document.createElement('style');
-                                            style.innerHTML = 'iframe, .exo-native-widget, [id*="ad"], [class*="ad-"], #notice { display: none !important; }';
+                                            style.innerHTML = '.exo-native-widget, .ad-banner, .advert { display: none !important; }';
                                             document.head.appendChild(style);
                                         })();
                                         """.trimIndent(),
                                         null
                                     )
                                 }
-                                if (apiHelperMode && url.orEmpty().contains("s=options")) {
-                                    scanPageForApiCredentials()
+                                if (apiHelperMode) {
+                                    when {
+                                        // After logging in on rule34.xxx, it lands on Account Home — jump straight to Options!
+                                        loadedUrl.contains("page=account") && loadedUrl.contains("s=home") -> {
+                                            view?.loadUrl(API_OPTIONS_URL)
+                                        }
+                                        loadedUrl.contains("s=options") -> {
+                                            scanPageForApiCredentials()
+                                        }
+                                    }
                                 }
                             }
                         }
