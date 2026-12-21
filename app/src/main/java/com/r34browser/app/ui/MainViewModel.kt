@@ -804,7 +804,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reelsFetchJob = viewModelScope.launch {
             val nextPage = if (reset) 0 else current.currentPage + 1
             val s = settingsRepo.settingsFlow.first()
-            perDoujinSourceQuery[s.activeDoujinSource] = targetQuery
             val effectiveBooru = if (_isDecoySafeMode.value &&
                 s.activeBooru in setOf(BooruSource.REDGIFS, BooruSource.REDDIT, BooruSource.KEMONO, BooruSource.COOMER)
             ) {
