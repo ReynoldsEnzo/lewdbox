@@ -34,11 +34,6 @@ android {
         versionCode = 24
         versionName = "2.8.0"
 
-        val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
-        val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
-        buildConfigField("String", "DEFAULT_R34_USER_ID", "\"${escapeBuildConfig(defaultUserId)}\"")
-        buildConfigField("String", "DEFAULT_R34_API_KEY", "\"${escapeBuildConfig(defaultApiKey)}\"")
-
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -68,6 +63,12 @@ android {
 
     buildTypes {
         release {
+            // Never bake personal local.properties API credentials into release APKs.
+            val releaseDefaultUserId = (System.getenv("R34_DEFAULT_USER_ID") ?: "").trim()
+            val releaseDefaultApiKey = (System.getenv("R34_DEFAULT_API_KEY") ?: "").trim()
+            buildConfigField("String", "DEFAULT_R34_USER_ID", "\"${escapeBuildConfig(releaseDefaultUserId)}\"")
+            buildConfigField("String", "DEFAULT_R34_API_KEY", "\"${escapeBuildConfig(releaseDefaultApiKey)}\"")
+
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -81,6 +82,11 @@ android {
             }
         }
         debug {
+            val debugDefaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
+            val debugDefaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
+            buildConfigField("String", "DEFAULT_R34_USER_ID", "\"${escapeBuildConfig(debugDefaultUserId)}\"")
+            buildConfigField("String", "DEFAULT_R34_API_KEY", "\"${escapeBuildConfig(debugDefaultApiKey)}\"")
+
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
