@@ -73,7 +73,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -671,9 +670,12 @@ private fun DoujinPageItem(
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
-    val resolvedUrl by produceState<String?>(initialValue = if (rawPageRef.startsWith("ehpage:")) null else rawPageRef, rawPageRef) {
+    var resolvedUrl by remember(rawPageRef) {
+        mutableStateOf(if (rawPageRef.startsWith("ehpage:")) null else rawPageRef)
+    }
+    LaunchedEffect(rawPageRef) {
         if (rawPageRef.startsWith("ehpage:")) {
-            value = runCatching { onResolvePageUrl(rawPageRef) }.getOrNull()
+            resolvedUrl = runCatching { onResolvePageUrl(rawPageRef) }.getOrNull()
         }
     }
 
@@ -744,9 +746,12 @@ private fun DoujinZoomablePage(
     val offsetXAnim = remember(rawPageRef) { Animatable(0f) }
     val offsetYAnim = remember(rawPageRef) { Animatable(0f) }
 
-    val resolvedUrl by produceState<String?>(initialValue = if (rawPageRef.startsWith("ehpage:")) null else rawPageRef, rawPageRef) {
+    var resolvedUrl by remember(rawPageRef) {
+        mutableStateOf(if (rawPageRef.startsWith("ehpage:")) null else rawPageRef)
+    }
+    LaunchedEffect(rawPageRef) {
         if (rawPageRef.startsWith("ehpage:")) {
-            value = runCatching { onResolvePageUrl(rawPageRef) }.getOrNull()
+            resolvedUrl = runCatching { onResolvePageUrl(rawPageRef) }.getOrNull()
         }
     }
 

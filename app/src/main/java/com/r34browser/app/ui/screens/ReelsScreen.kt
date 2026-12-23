@@ -189,7 +189,7 @@ fun ReelsScreen(
 
                 VerticalPager(
                     state = pagerState,
-                    key = { idx -> "${state.videos[idx].booruSource.name}_${state.videos[idx].id}" },
+                    key = { idx -> state.videos[idx].postKey },
                     beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize()
                 ) { pageIdx ->
@@ -294,20 +294,20 @@ private fun ReelVideoItem(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
 
-    var isPlaying by remember(post.id) { mutableStateOf(isActive) }
-    var isBuffering by remember(post.id) { mutableStateOf(true) }
-    var hasError by remember(post.id) { mutableStateOf(false) }
-    var showHeartAnim by remember(post.id) { mutableStateOf(false) }
-    var currentPosMs by remember(post.id) { mutableLongStateOf(0L) }
-    var durationMs by remember(post.id) { mutableLongStateOf(0L) }
-    var isScrubbing by remember(post.id) { mutableStateOf(false) }
-    var scrubFraction by remember(post.id) { mutableFloatStateOf(0f) }
-    var speedIdx by remember(post.id) { mutableIntStateOf(1) }
-    var loopStartMs by remember(post.id) { mutableStateOf<Long?>(null) }
-    var loopEndMs by remember(post.id) { mutableStateOf<Long?>(null) }
+    var isPlaying by remember(post.postKey) { mutableStateOf(isActive) }
+    var isBuffering by remember(post.postKey) { mutableStateOf(true) }
+    var hasError by remember(post.postKey) { mutableStateOf(false) }
+    var showHeartAnim by remember(post.postKey) { mutableStateOf(false) }
+    var currentPosMs by remember(post.postKey) { mutableLongStateOf(0L) }
+    var durationMs by remember(post.postKey) { mutableLongStateOf(0L) }
+    var isScrubbing by remember(post.postKey) { mutableStateOf(false) }
+    var scrubFraction by remember(post.postKey) { mutableFloatStateOf(0f) }
+    var speedIdx by remember(post.postKey) { mutableIntStateOf(1) }
+    var loopStartMs by remember(post.postKey) { mutableStateOf<Long?>(null) }
+    var loopEndMs by remember(post.postKey) { mutableStateOf<Long?>(null) }
     val currentIsActive by rememberUpdatedState(isActive)
 
-    val exoPlayer = remember(post.id) {
+    val exoPlayer = remember(post.postKey) {
         val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttpClient))
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -369,7 +369,11 @@ private fun ReelVideoItem(
         }
     }
     LaunchedEffect(isActive, isPlaying, loopStartMs, loopEndMs) {
-        while (isActive) {
+        if (!isActive) return@LaunchedEffect
+        currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
+        if (!isPlaying) return@LaunchedEffect
+        while (this.coroutineContext[kotlinx.coroutines.Job]?.isActive == true && isPlaying) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             currentPosMs = pos
             if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
@@ -386,7 +390,7 @@ private fun ReelVideoItem(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(post.id) {
+            .pointerInput(post.postKey) {
                 detectTapGestures(
                     onTap = {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.r34browser.app.data.api.NetworkConfig
 import com.r34browser.app.data.prefs.SettingsRepository
 import com.r34browser.app.data.security.WebViewHostPolicy
 
@@ -86,6 +87,7 @@ fun WebModeScreen(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { CookieManager.getInstance().flush() }
+            NetworkConfig.invalidateWebViewCookieCache()
             runCatching {
                 webViewRef?.apply {
                     stopLoading()
@@ -144,6 +146,7 @@ fun WebModeScreen(
         ) {
             IconButton(onClick = {
                 runCatching { CookieManager.getInstance().flush() }
+            NetworkConfig.invalidateWebViewCookieCache()
                 onBack()
             }) {
                 Icon(Icons.Default.Close, contentDescription = "Close")
@@ -286,6 +289,7 @@ fun WebModeScreen(
                     Button(
                         onClick = {
                             runCatching { CookieManager.getInstance().flush() }
+            NetworkConfig.invalidateWebViewCookieCache()
                             onBack()
                         },
                         shape = RoundedCornerShape(10.dp),
@@ -362,6 +366,7 @@ fun WebModeScreen(
                                 currentUrl = loadedUrl
                                 if (loadedUrl.startsWith("http")) {
                                     runCatching { CookieManager.getInstance().flush() }
+            NetworkConfig.invalidateWebViewCookieCache()
                                 }
                                 // Only hide ad widgets in regular Web Mode (never hide #header or iframes during login/verification!)
                                 if (!cloudflareVerifyMode && !apiHelperMode) {

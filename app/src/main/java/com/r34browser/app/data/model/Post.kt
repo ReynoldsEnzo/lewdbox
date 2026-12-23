@@ -188,7 +188,8 @@ data class Post(
     val isLocalFile: Boolean = false,
     val booruSource: BooruSource = BooruSource.RULE34,
     val preloadedTagCategories: Map<String, TagCategory> = emptyMap(),
-    val galleryUrls: List<String> = emptyList()
+    val galleryUrls: List<String> = emptyList(),
+    val customPostKey: String? = null
 ) {
     val mediaType: MediaType
         get() {
@@ -262,9 +263,9 @@ data class Post(
     val rawTags: String
         get() = tags.joinToString(" ")
 
-    /** Globally unique composite key across all 11 sources (prevents numeric ID collisions). */
+    /** Globally unique composite key across all 11 sources and local snapshots (prevents numeric ID collisions). */
     val postKey: String
-        get() = "${booruSource.name}:$id"
+        get() = customPostKey?.takeIf { it.isNotBlank() } ?: "${booruSource.name}:$id"
 }
 
 fun ApiPostDto.toDomain(booruSource: BooruSource = BooruSource.RULE34): Post {

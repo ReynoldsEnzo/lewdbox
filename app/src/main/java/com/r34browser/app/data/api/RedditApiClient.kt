@@ -194,29 +194,34 @@ class RedditApiClient(
         }
     }
 
-    private suspend fun parseRedditPost(
+    internal suspend fun parseRedditPost(
         obj: JsonObject,
         subreddit: String,
         videosOnly: Boolean
     ): Post? {
         if (obj["stickied"]?.jsonPrimitive?.booleanOrNull == true) return null
         val redditId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return null
-        val title = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val permalink = obj["permalink"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val title = unescapeHtmlText(obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        val permalink = unescapeHtmlUrl(obj["permalink"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val score = obj["score"]?.jsonPrimitive?.intOrNull ?: 0
         val author = obj["author"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val destUrl = obj["url_overridden_by_dest"]?.jsonPrimitive?.contentOrNull
-            ?: obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val thumb = obj["thumbnail"]?.jsonPrimitive?.contentOrNull
-            ?.takeIf { it.startsWith("http") }.orEmpty()
+        val destUrl = unescapeHtmlUrl(
+            obj["url_overridden_by_dest"]?.jsonPrimitive?.contentOrNull
+                ?: obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        )
+        val thumb = unescapeHtmlUrl(
+            obj["thumbnail"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.startsWith("http") }.orEmpty()
+        )
 
         // Extract preview image + dimensions if present
         val previewImageObj = ((obj["preview"] as? JsonObject)
             ?.get("images") as? JsonArray)
             ?.firstOrNull() as? JsonObject
         val previewSource = previewImageObj?.get("source") as? JsonObject
-        val previewUrl = previewSource?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
-            .ifBlank { thumb }
+        val previewUrl = unescapeHtmlUrl(
+            previewSource?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+        ).ifBlank { thumb }
         var width = previewSource?.get("width")?.jsonPrimitive?.intOrNull ?: 0
         var height = previewSource?.get("height")?.jsonPrimitive?.intOrNull ?: 0
 
@@ -233,8 +238,8 @@ class RedditApiClient(
                 ?.get("secure_media") as? JsonObject)?.get("reddit_video") as? JsonObject
 
         if (redditVideo != null) {
-            val hls = redditVideo["hls_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val fallback = redditVideo["fallback_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val hls = unescapeHtmlUrl(redditVideo["hls_url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            val fallback = unescapeHtmlUrl(redditVideo["fallback_url"]?.jsonPrimitive?.contentOrNull.orEmpty())
             val bestVideo = hls.ifBlank { fallback }
             if (bestVideo.isNotBlank()) {
                 fileUrl = bestVideo
@@ -266,7 +271,7 @@ class RedditApiClient(
             val mp4Variant = ((previewImageObj?.get("variants") as? JsonObject)
                 ?.get("mp4") as? JsonObject)
                 ?.get("source") as? JsonObject
-            val mp4Url = mp4Variant?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val mp4Url = unescapeHtmlUrl(mp4Variant?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty())
             if (mp4Url.isNotBlank()) {
                 fileUrl = mp4Url
                 sampleUrl = mp4Url
@@ -283,8 +288,10 @@ class RedditApiClient(
             keys.forEach { key ->
                 val mediaObj = metadata?.get(key) as? JsonObject ?: return@forEach
                 val src = mediaObj["s"] as? JsonObject ?: return@forEach
-                val urlStr = src["u"]?.jsonPrimitive?.contentOrNull
-                    ?: src["gif"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val urlStr = unescapeHtmlUrl(
+                    src["u"]?.jsonPrimitive?.contentOrNull
+                        ?: src["gif"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                )
                 if (urlStr.isNotBlank()) {
                     galleryUrls.add(urlStr)
                     if (width == 0) width = src["x"]?.jsonPrimitive?.intOrNull ?: 0
@@ -300,7 +307,7 @@ class RedditApiClient(
 
         // 5. Direct image / gif / mp4 URL
         if (fileUrl.isBlank()) {
-            val lower = destUrl.lowercase().substringBefore('?')
+            val lower = destUrl.lowercase().substringBefore('#').substringBefore('?')
             if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
                 lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".mp4") || lower.endsWith(".webm")
             ) {
@@ -315,15 +322,15 @@ class RedditApiClient(
 
         if (fileUrl.isBlank()) return null
 
-        val lowerFile = fileUrl.lowercase().substringBefore('?')
+        val lowerFile = fileUrl.lowercase().substringBefore('#').substringBefore('?')
         val isVideo = lowerFile.endsWith(".mp4") || lowerFile.endsWith(".webm") || lowerFile.endsWith(".mov") || lowerFile.endsWith(".m3u8")
         if (videosOnly && !isVideo) return null
 
         val tags = buildList {
             add("r/$subreddit")
             if (hasSound) add("sound")
-            val flair = obj["link_flair_text"]?.jsonPrimitive?.contentOrNull?.trim()
-            if (!flair.isNullOrBlank()) add(flair.replace(" ", "_"))
+            val flair = unescapeHtmlText(obj["link_flair_text"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+            if (flair.isNotBlank()) add(flair.replace(" ", "_"))
             title.split(Regex("[^A-Za-z0-9_]+"))
                 .filter { it.length >= 3 }
                 .take(5)
@@ -380,5 +387,40 @@ class RedditApiClient(
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        /**
+         * Arctic Shift archives raw Reddit JSON without `raw_json=1`, leaving `&amp;` in signed
+         * preview/gallery/video URLs which causes HTTP 403 on `preview.redd.it` / `v.redd.it`.
+         */
+        internal fun unescapeHtmlUrl(raw: String): String {
+            if (!raw.contains('&')) return raw
+            var current = raw
+            // Unescape up to twice in case of double-encoded ampersands in mirrored payloads
+            repeat(2) {
+                val next = current
+                    .replace("&amp;", "&")
+                    .replace("&#38;", "&")
+                    .replace("&#x26;", "&", ignoreCase = true)
+                if (next == current) return current
+                current = next
+            }
+            return current
+        }
+
+        internal fun unescapeHtmlText(raw: String): String {
+            if (!raw.contains('&')) return raw
+            return raw
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&#x27;", "'", ignoreCase = true)
+                .replace("&apos;", "'")
+                .replace("&#38;", "&")
+                .replace("&#x26;", "&", ignoreCase = true)
+                .replace("&amp;", "&")
+        }
     }
 }

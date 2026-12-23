@@ -194,7 +194,8 @@ fun DownloadedMediaEntity.toPost(): Post = Post(
     tags = tags.trim().split(Regex("\\s+")).filter { it.isNotBlank() },
     source = localPath.ifBlank { localUri },
     isLocalFile = true,
-    booruSource = BooruSource.fromName(booruSource)
+    booruSource = BooruSource.fromName(booruSource),
+    customPostKey = postKey
 )
 
 @Entity(tableName = "doujin_favorites")

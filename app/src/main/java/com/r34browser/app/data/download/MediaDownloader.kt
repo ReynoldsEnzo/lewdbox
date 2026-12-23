@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -58,16 +59,13 @@ class MediaDownloader(
     suspend fun downloadPost(post: Post, hideFromGallery: Boolean): Result<DownloadOutcome> = withContext(Dispatchers.IO) {
         try {
             val rawUrl = post.fileUrl
-            val url = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
+            val url = if (rawUrl.lowercase().substringBefore('#').substringBefore('?').endsWith(".m3u8") &&
                 post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
             ) {
                 post.sampleUrl
             } else {
                 rawUrl
             }
-            val ext = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
-            val mimeType = mimeTypeFromExtension(ext)
-            val fileName = "${post.booruSource.shortLabel.lowercase()}_${post.id}.$ext"
 
             val request = Request.Builder().url(url).get().build()
             okHttpClient.newCall(request).execute().use { response ->
@@ -76,6 +74,20 @@ class MediaDownloader(
                 }
                 val bodyStream = response.body?.byteStream()
                     ?: throw IOException("Empty response")
+
+                val ext = resolveFileExtension(
+                    url = url,
+                    contentType = response.header("Content-Type"),
+                    fallbackMediaType = post.mediaType
+                )
+                val mimeType = mimeTypeFromExtension(ext)
+                val resolvedMediaType = when {
+                    ext in VIDEO_EXTENSIONS || post.mediaType == MediaType.VIDEO -> MediaType.VIDEO
+                    ext == "gif" -> MediaType.GIF
+                    else -> MediaType.IMAGE
+                }
+                val isVideo = resolvedMediaType == MediaType.VIDEO
+                val fileName = "${post.booruSource.shortLabel.lowercase()}_${post.id}.$ext"
 
                 var savedUri: String
                 var savedPath = ""
@@ -94,7 +106,6 @@ class MediaDownloader(
                     savedPath = outFile.absolutePath
                     message = "Saved privately: ${outFile.name}"
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val isVideo = post.mediaType == MediaType.VIDEO
                     val collection = if (isVideo) {
                         MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                     } else {
@@ -135,7 +146,7 @@ class MediaDownloader(
                 } else {
                     @Suppress("DEPRECATION")
                     val rootDir = Environment.getExternalStoragePublicDirectory(
-                        if (post.mediaType == MediaType.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                        if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
                     )
                     val targetDir = File(rootDir, "LewdBox")
                     if (!targetDir.exists()) targetDir.mkdirs()
@@ -155,7 +166,7 @@ class MediaDownloader(
                     fileName = fileName,
                     localUri = savedUri,
                     localPath = savedPath,
-                    mediaType = post.mediaType.name,
+                    mediaType = resolvedMediaType.name,
                     width = post.width,
                     height = post.height,
                     score = post.score,
@@ -184,45 +195,84 @@ class MediaDownloader(
         var tempVideoFile: File? = null
         try {
             val rawUrl = post.fileUrl
-            val targetUrl = if (rawUrl.lowercase().substringBefore('?').endsWith(".m3u8") &&
+            val targetUrl = if (rawUrl.lowercase().substringBefore('#').substringBefore('?').endsWith(".m3u8") &&
                 post.sampleUrl.isNotBlank() && !post.sampleUrl.contains(".m3u8", ignoreCase = true)
             ) {
                 post.sampleUrl
             } else {
                 rawUrl
             }
+            if (!post.isLocalFile && targetUrl.lowercase().substringBefore('#').substringBefore('?').endsWith(".m3u8")) {
+                throw IOException("Cannot capture snapshot from an HLS (.m3u8) stream without a direct video fallback")
+            }
+
             val retriever = MediaMetadataRetriever()
             val bitmap: Bitmap = try {
                 if (post.isLocalFile) {
                     if (targetUrl.startsWith("content://")) {
                         retriever.setDataSource(context, Uri.parse(targetUrl))
                     } else {
-                        retriever.setDataSource(targetUrl.removePrefix("file://"))
+                        val localPath = if (targetUrl.startsWith("file://")) {
+                            Uri.parse(targetUrl).path.orEmpty()
+                        } else {
+                            targetUrl
+                        }
+                        val localFile = File(localPath)
+                        if (!localFile.exists()) throw IOException("Local video file not found")
+                        FileInputStream(localFile).use { fis ->
+                            retriever.setDataSource(fis.fd)
+                        }
                     }
                 } else {
                     // Download via OkHttp (honors DoH, Referer, and cookies) into a temp cache file
                     val snapCacheDir = File(context.cacheDir, "snap_tmp").apply { if (!exists()) mkdirs() }
-                    val tmp = File(snapCacheDir, "vid_${System.nanoTime()}.mp4")
-                    tempVideoFile = tmp
-                    val req = Request.Builder().url(targetUrl).get().build()
-                    okHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) throw IOException("Video download HTTP ${res.code}")
-                        val stream = res.body?.byteStream() ?: throw IOException("Empty video stream")
-                        tmp.outputStream().use { out -> stream.copyTo(out) }
+                    val staleCutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+                    snapCacheDir.listFiles()?.forEach { f ->
+                        if (f.lastModified() < staleCutoff) f.delete()
                     }
-                    retriever.setDataSource(tmp.absolutePath)
+                    val req = Request.Builder().url(targetUrl).get().build()
+                    val downloadedTmp = okHttpClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) throw IOException("Video download HTTP ${res.code}")
+                        val tmpExt = resolveFileExtension(
+                            url = targetUrl,
+                            contentType = res.header("Content-Type"),
+                            fallbackMediaType = MediaType.VIDEO
+                        )
+                        val tmp = File(snapCacheDir, "vid_${System.nanoTime()}.$tmpExt")
+                        tempVideoFile = tmp
+                        val stream = res.body?.byteStream() ?: throw IOException("Empty video stream")
+                        val written = tmp.outputStream().use { out -> stream.copyTo(out) }
+                        if (written <= 0L) throw IOException("Empty video stream")
+                        tmp
+                    }
+                    FileInputStream(downloadedTmp).use { fis ->
+                        retriever.setDataSource(fis.fd)
+                    }
                 }
-                retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                val clampedMs = if (durationMs != null) {
+                    positionMs.coerceIn(0L, (durationMs - 1L).coerceAtLeast(0L))
+                } else {
+                    positionMs.coerceAtLeast(0L)
+                }
+                val timeUs = clampedMs * 1000L
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: throw IOException("Unable to extract video frame")
             } finally {
                 runCatching { retriever.release() }
                 tempVideoFile?.delete()
             }
 
-            val timestampSec = (positionMs / 1000L).coerceAtLeast(0L)
-            val snapId = ((post.id * 31L) xor System.currentTimeMillis()) and 0x7FFFFFFFFFFFFFFFL
-            val fileName = "${post.booruSource.shortLabel.lowercase()}_${post.id}_frame_${timestampSec}s.png"
+            val (snapId, snapshotPostKey, fileName) = generateSnapshotIdentity(
+                source = post.booruSource,
+                postId = post.id,
+                positionMs = positionMs
+            )
             var savedUri: String
             var savedPath = ""
             var fileSize = 0L
@@ -234,8 +284,12 @@ class MediaDownloader(
                     val nomedia = File(dir, ".nomedia")
                     if (!nomedia.exists()) nomedia.createNewFile()
                     val outFile = File(dir, fileName)
-                    outFile.outputStream().use { out ->
+                    val encoded = outFile.outputStream().use { out ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    if (!encoded) {
+                        outFile.delete()
+                        throw IOException("Failed to encode snapshot PNG")
                     }
                     fileSize = outFile.length()
                     savedUri = Uri.fromFile(outFile).toString()
@@ -254,9 +308,10 @@ class MediaDownloader(
                     val uri = resolver.insert(collection, values)
                         ?: throw IOException("Unable to create snapshot in Gallery")
                     try {
-                        resolver.openOutputStream(uri)?.use { out ->
+                        val encoded = resolver.openOutputStream(uri)?.use { out ->
                             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                         } ?: throw IOException("Output stream unavailable")
+                        if (!encoded) throw IOException("Failed to encode snapshot PNG")
                         values.clear()
                         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                         resolver.update(uri, values, null, null)
@@ -273,8 +328,12 @@ class MediaDownloader(
                     val targetDir = File(rootDir, "LewdBox")
                     if (!targetDir.exists()) targetDir.mkdirs()
                     val outFile = File(targetDir, fileName)
-                    outFile.outputStream().use { out ->
+                    val encoded = outFile.outputStream().use { out ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    if (!encoded) {
+                        outFile.delete()
+                        throw IOException("Failed to encode snapshot PNG")
                     }
                     fileSize = outFile.length()
                     savedUri = Uri.fromFile(outFile).toString()
@@ -283,7 +342,7 @@ class MediaDownloader(
                 }
 
                 val entity = DownloadedMediaEntity(
-                    postKey = "${post.booruSource.name}:$snapId",
+                    postKey = snapshotPostKey,
                     id = snapId,
                     booruSource = post.booruSource.name,
                     fileName = fileName,
@@ -332,18 +391,20 @@ class MediaDownloader(
      */
     suspend fun discoverExistingDownloads(): List<DownloadedMediaEntity> = withContext(Dispatchers.IO) {
         val found = mutableListOf<DownloadedMediaEntity>()
-        val idRegex = Regex("_(\\d+)")
 
         // 1. Private .nomedia folder
         getPrivateDownloadsDir().listFiles()
             ?.filter { it.isFile && !it.name.startsWith(".") }
             ?.forEach { file ->
-                val postId = idRegex.find(file.nameWithoutExtension)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    ?: file.name.hashCode().toLong()
                 val detectedSource = inferSourceFromFileName(file.name)
+                val (postKey, postId) = discoveredPostKeyAndId(
+                    fileName = file.name,
+                    detectedSource = detectedSource,
+                    fallbackId = file.name.hashCode().toLong()
+                )
                 found.add(
                     DownloadedMediaEntity(
-                        postKey = "${detectedSource.name}:$postId",
+                        postKey = postKey,
                         id = postId,
                         booruSource = detectedSource.name,
                         fileName = file.name,
@@ -389,14 +450,17 @@ class MediaDownloader(
                             val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
                             val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) * 1000L else System.currentTimeMillis()
                             val contentUri = ContentUris.withAppendedId(collectionUri, rowId)
-                            val postId = idRegex.find(name)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                                ?: rowId
                             val ext = name.substringAfterLast('.', "jpg")
                             val mType = if (defaultType == MediaType.VIDEO) MediaType.VIDEO else mediaTypeFromExt(ext)
                             val detectedSource = inferSourceFromFileName(name)
+                            val (postKey, postId) = discoveredPostKeyAndId(
+                                fileName = name,
+                                detectedSource = detectedSource,
+                                fallbackId = rowId
+                            )
                             found.add(
                                 DownloadedMediaEntity(
-                                    postKey = "${detectedSource.name}:$postId",
+                                    postKey = postKey,
                                     id = postId,
                                     booruSource = detectedSource.name,
                                     fileName = name,
@@ -458,21 +522,31 @@ class MediaDownloader(
                             var lastError: Throwable? = null
                             for (attempt in 0 until 3) {
                                 try {
-                                    val resolvedUrl = doujinApiClient.resolvePageImageUrl(rawRef)
-                                    val ext = resolvedUrl.substringBefore('?').substringAfterLast('.', "jpg")
-                                        .lowercase().take(5).ifBlank { "jpg" }
-                                    val pageFile = File(folder, "%04d.%s".format(idx + 1, ext))
-                                    if (pageFile.exists() && pageFile.length() > 0L) {
-                                        totalBytes.addAndGet(pageFile.length())
-                                        downloadedFile = pageFile
+                                    val pagePrefix = "%04d.".format(idx + 1)
+                                    val existing = folder.listFiles()?.firstOrNull {
+                                        it.isFile &&
+                                            it.name.startsWith(pagePrefix) &&
+                                            !it.name.endsWith(".part", ignoreCase = true) &&
+                                            it.length() > 0L
+                                    }
+                                    if (existing != null) {
+                                        totalBytes.addAndGet(existing.length())
+                                        downloadedFile = existing
                                         break
                                     }
-                                    val tmpFile = File(folder, "%04d.%s.part".format(idx + 1, ext))
+                                    val resolvedUrl = doujinApiClient.resolvePageImageUrl(rawRef)
                                     val req = Request.Builder().url(resolvedUrl).get().build()
                                     okHttpClient.newCall(req).execute().use { res ->
                                         if (!res.isSuccessful) {
                                             throw IOException("Page ${idx + 1} HTTP ${res.code}")
                                         }
+                                        val ext = resolveFileExtension(
+                                            url = resolvedUrl,
+                                            contentType = res.header("Content-Type"),
+                                            fallbackMediaType = MediaType.IMAGE
+                                        )
+                                        val pageFile = File(folder, "%04d.%s".format(idx + 1, ext))
+                                        val tmpFile = File(folder, "%04d.%s.part".format(idx + 1, ext))
                                         val bodyStream = res.body?.byteStream()
                                             ?: throw IOException("Page ${idx + 1} empty body")
                                         val written = bodyStream.use { input ->
@@ -567,7 +641,12 @@ class MediaDownloader(
                     val mime = context.contentResolver.getType(Uri.parse(post.fileUrl)) ?: "image/*"
                     return@withContext Result.success(Uri.parse(post.fileUrl) to mime)
                 }
-                val file = File(post.source.removePrefix("file://"))
+                val localPath = if (post.source.startsWith("file://")) {
+                    Uri.parse(post.source).path.orEmpty()
+                } else {
+                    post.source
+                }
+                val file = File(localPath)
                 if (!file.exists()) throw IOException("Local file not found")
                 val mime = mimeTypeFromExtension(file.extension)
                 val uri = FileProvider.getUriForFile(context, authority, file)
@@ -579,9 +658,6 @@ class MediaDownloader(
                 } else {
                     post.fileUrl
                 }
-                val rawExt = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
-                val ext = if (rawExt == "m3u8" || rawExt.isBlank()) "mp4" else rawExt
-                val mime = mimeTypeFromExtension(ext)
                 val cacheFolder = File(context.cacheDir, "shared_media")
                 if (!cacheFolder.exists()) cacheFolder.mkdirs()
                 cacheFolder.listFiles()
@@ -589,15 +665,28 @@ class MediaDownloader(
                     ?.drop(8)
                     ?.forEach { it.delete() }
 
-                val outFile = File(cacheFolder, "${post.booruSource.shortLabel.lowercase()}_${post.id}.$ext")
-                if (!outFile.exists() || outFile.length() == 0L) {
+                val filePrefix = "${post.booruSource.shortLabel.lowercase()}_${post.id}."
+                val cachedExisting = cacheFolder.listFiles()?.firstOrNull {
+                    it.isFile && it.name.startsWith(filePrefix) && it.length() > 0L
+                }
+                val outFile = if (cachedExisting != null) {
+                    cachedExisting
+                } else {
                     val req = Request.Builder().url(url).get().build()
                     okHttpClient.newCall(req).execute().use { res ->
                         if (!res.isSuccessful) throw IOException("Download failed (HTTP ${res.code})")
+                        val ext = resolveFileExtension(
+                            url = url,
+                            contentType = res.header("Content-Type"),
+                            fallbackMediaType = post.mediaType
+                        )
+                        val target = File(cacheFolder, "$filePrefix$ext")
                         val stream = res.body?.byteStream() ?: throw IOException("Empty stream")
-                        outFile.outputStream().use { stream.copyTo(it) }
+                        target.outputStream().use { stream.copyTo(it) }
+                        target
                     }
                 }
+                val mime = mimeTypeFromExtension(outFile.extension)
                 val uri = FileProvider.getUriForFile(context, authority, outFile)
                 Result.success(uri to mime)
             }
@@ -616,18 +705,123 @@ class MediaDownloader(
     }
 
     private fun mediaTypeFromExt(ext: String): MediaType = when (ext.lowercase()) {
-        "mp4", "webm", "mov" -> MediaType.VIDEO
+        in VIDEO_EXTENSIONS -> MediaType.VIDEO
         "gif" -> MediaType.GIF
         else -> MediaType.IMAGE
     }
 
-    private fun mimeTypeFromExtension(ext: String): String = when (ext.lowercase()) {
-        "png" -> "image/png"
-        "gif" -> "image/gif"
-        "webp" -> "image/webp"
-        "mp4" -> "video/mp4"
-        "webm" -> "video/webm"
-        "mov" -> "video/quicktime"
-        else -> "image/jpeg"
+    companion object {
+        private const val SNAPSHOT_ID_NAMESPACE = 7L shl 60
+        private val snapshotSeq = AtomicLong(0L)
+        private val DISCOVER_ID_REGEX = Regex("_(\\d+)")
+        private val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "m4v")
+        private val VALID_MEDIA_EXTENSIONS = setOf(
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif",
+            "mp4", "webm", "mov", "mkv", "m4v"
+        )
+
+        /**
+         * Safely resolves a file extension from the URL's final path segment (ignoring host dots,
+         * query strings, and fragments), falling back to HTTP Content-Type and MediaType.
+         */
+        internal fun resolveFileExtension(
+            url: String,
+            contentType: String? = null,
+            fallbackMediaType: MediaType = MediaType.IMAGE
+        ): String {
+            val clean = url.substringBefore('#').substringBefore('?')
+            val withoutScheme = clean.substringAfter("://", clean)
+            val pathPart = withoutScheme.substringAfter('/', "")
+            val lastSegment = pathPart.substringAfterLast('/')
+            if (lastSegment.contains('.')) {
+                val candidate = lastSegment.substringAfterLast('.').lowercase()
+                if (candidate in VALID_MEDIA_EXTENSIONS) {
+                    return candidate
+                }
+            }
+            extensionFromContentType(contentType)?.let { return it }
+            return when (fallbackMediaType) {
+                MediaType.VIDEO -> "mp4"
+                MediaType.GIF -> "gif"
+                MediaType.IMAGE -> "jpg"
+            }
+        }
+
+        internal fun extensionFromContentType(contentType: String?): String? {
+            val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            return when (mime) {
+                "image/jpeg", "image/jpg" -> "jpg"
+                "image/png" -> "png"
+                "image/gif" -> "gif"
+                "image/webp" -> "webp"
+                "image/bmp" -> "bmp"
+                "image/avif" -> "avif"
+                "video/mp4" -> "mp4"
+                "video/webm" -> "webm"
+                "video/quicktime" -> "mov"
+                "video/x-matroska" -> "mkv"
+                "video/x-m4v" -> "m4v"
+                else -> null
+            }
+        }
+
+        internal fun mimeTypeFromExtension(ext: String): String = when (ext.lowercase()) {
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "avif" -> "image/avif"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mkv" -> "video/x-matroska"
+            "m4v" -> "video/x-m4v"
+            else -> "image/jpeg"
+        }
+
+        internal fun isSnapshotFileName(fileName: String): Boolean =
+            fileName.contains("_frame_", ignoreCase = true)
+
+        /**
+         * Generates a globally unique, monotonic snapshot ID, postKey, and filename that never
+         * collide with regular post downloads or rapid consecutive snapshots.
+         */
+        internal fun generateSnapshotIdentity(
+            source: BooruSource,
+            postId: Long,
+            positionMs: Long,
+            nowMs: Long = System.currentTimeMillis()
+        ): Triple<Long, String, String> {
+            val seq = snapshotSeq.incrementAndGet() and 0xFFFFL
+            val timeBits = (nowMs and 0xFFFFFFFFFFFL) shl 16
+            val snapId = SNAPSHOT_ID_NAMESPACE or timeBits or seq
+            val timestampSec = (positionMs / 1000L).coerceAtLeast(0L)
+            val suffix = (snapId and 0xFFFFFFL).toString(16)
+            val fileName = "${source.shortLabel.lowercase()}_${postId}_frame_${timestampSec}s_$suffix.png"
+            val postKey = "SNAPSHOT:${source.name}:$postId:$snapId"
+            return Triple(snapId, postKey, fileName)
+        }
+
+        /**
+         * Assigns a collision-free postKey/id when discovering files already on disk/MediaStore,
+         * keeping video frame snapshots in the SNAPSHOT namespace so they never overwrite videos.
+         */
+        internal fun discoveredPostKeyAndId(
+            fileName: String,
+            detectedSource: BooruSource,
+            fallbackId: Long
+        ): Pair<String, Long> {
+            if (isSnapshotFileName(fileName)) {
+                val baseName = fileName.substringBeforeLast('.')
+                val h1 = baseName.hashCode().toLong() and 0xFFFFFFFFL
+                val h2 = baseName.reversed().hashCode().toLong() and 0xFFFFFFFL
+                val snapId = SNAPSHOT_ID_NAMESPACE or (h1 shl 28) or h2
+                return "SNAPSHOT:${detectedSource.name}:$baseName" to snapId
+            }
+            val postId = DISCOVER_ID_REGEX.find(fileName.substringBeforeLast('.'))
+                ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: fallbackId
+            return "${detectedSource.name}:$postId" to postId
+        }
     }
 }

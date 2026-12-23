@@ -9,66 +9,21 @@ import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.r34browser.app.data.api.DoujinApiClient
-import com.r34browser.app.data.api.KemonoApiClient
-import com.r34browser.app.data.api.NetworkConfig
-import com.r34browser.app.data.api.RedGifsApiClient
-import com.r34browser.app.data.api.RedditApiClient
-import com.r34browser.app.data.api.Rule34ApiClient
-import com.r34browser.app.data.api.WebViewHttpBridge
-import com.r34browser.app.data.backup.BackupManager
-import com.r34browser.app.data.download.MediaDownloader
-import com.r34browser.app.data.local.AppDatabase
-import com.r34browser.app.data.prefs.SettingsRepository
-import com.r34browser.app.data.update.AppUpdater
-import okhttp3.OkHttpClient
+import com.r34browser.app.di.AppContainer
 
 class R34Application : Application(), ImageLoaderFactory {
 
-    lateinit var okHttpClient: OkHttpClient
-        private set
-    lateinit var apiClient: Rule34ApiClient
-        private set
-    lateinit var redGifsApiClient: RedGifsApiClient
-        private set
-    lateinit var redditApiClient: RedditApiClient
-        private set
-    lateinit var kemonoApiClient: KemonoApiClient
-        private set
-    lateinit var webViewHttpBridge: WebViewHttpBridge
-        private set
-    lateinit var doujinApiClient: DoujinApiClient
-        private set
-    lateinit var database: AppDatabase
-        private set
-    lateinit var settingsRepository: SettingsRepository
-        private set
-    lateinit var mediaDownloader: MediaDownloader
-        private set
-    lateinit var backupManager: BackupManager
-        private set
-    lateinit var appUpdater: AppUpdater
+    lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
-        okHttpClient = NetworkConfig.createOkHttpClient()
-        apiClient = Rule34ApiClient(okHttpClient)
-        redGifsApiClient = RedGifsApiClient(okHttpClient)
-        redditApiClient = RedditApiClient(okHttpClient, redGifsApiClient)
-        kemonoApiClient = KemonoApiClient(okHttpClient)
-        webViewHttpBridge = WebViewHttpBridge(this)
-        doujinApiClient = DoujinApiClient(okHttpClient, webViewHttpBridge)
-        database = AppDatabase.getInstance(this)
-        settingsRepository = SettingsRepository(this)
-        mediaDownloader = MediaDownloader(this, okHttpClient)
-        backupManager = BackupManager(database, settingsRepository)
-        appUpdater = AppUpdater(this, okHttpClient)
+        container = AppContainer(this)
     }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
-            .okHttpClient(okHttpClient)
+            .okHttpClient(container.okHttpClient)
             .components {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     add(ImageDecoderDecoder.Factory())

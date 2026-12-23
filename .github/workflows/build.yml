@@ -34,20 +34,47 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
-      - name: Run JVM Unit Tests & Android Lint
+      - name: Verify Committed Room Schemas
+        run: |
+          for v in 1 2 3 4 5; do
+            test -f "app/schemas/com.r34browser.app.data.local.AppDatabase/${v}.json" || {
+              echo "::error::Missing Room schema JSON for version ${v}"
+              exit 1
+            }
+          done
+
+      - name: Run JVM, Migration, and MockWebServer Tests + Strict Android Lint
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest lintDebug --no-daemon
+          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
 
-      - name: Prepare Release Keystore (if configured in secrets)
+      - name: Upload Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports
+          if-no-files-found: ignore
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+
+      - name: Prepare Release Keystore (required on release tags)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/release.keystore
             echo "RELEASE_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
+            echo "RELEASE_SIGNED=true" >> "$GITHUB_ENV"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::Release tag builds require RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_ALIAS secrets. Refusing to ship an unsigned or debug-signed APK."
+            exit 1
           else
-            echo "::warning::RELEASE_KEYSTORE_BASE64 secret is not configured; APK will be signed with the default debug key."
+            echo "::notice::Release signing secrets are unavailable on this non-tag build; running unsigned release verification only."
+            echo "RELEASE_SIGNED=false" >> "$GITHUB_ENV"
           fi
 
       - name: Build Release APK
@@ -56,13 +83,22 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          ./gradlew assembleRelease --no-daemon
+          if [ "$RELEASE_SIGNED" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleRelease -PallowUnsignedRelease=true --no-daemon
+          fi
 
       - name: Rename APK and Generate SHA-256 Checksum
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-dev}"
-          APK_NAME="LewdBox-${TAG_NAME}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          if [ "$RELEASE_SIGNED" = "true" ]; then
+            APK_NAME="LewdBox-${TAG_NAME}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          else
+            APK_NAME="LewdBox-${TAG_NAME}-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "$APK_NAME"
+          fi
           sha256sum "$APK_NAME" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

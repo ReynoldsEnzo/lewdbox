@@ -31,6 +31,7 @@ import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import java.io.IOException
 import java.io.StringReader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class MissingAuthException(message: String) : IOException(message)
@@ -43,8 +44,43 @@ object NetworkConfig {
     val REDDIT_USER_AGENT: String = "android:com.r34browser.app:v${BuildConfig.VERSION_NAME} (by /u/r34browser)"
     const val REFERER = "https://rule34.xxx/"
 
+    private data class CachedCookie(val value: String?, val fetchedAtMs: Long)
+    private const val COOKIE_CACHE_TTL_MS = 10_000L
+    private val webViewCookieCache = ConcurrentHashMap<String, CachedCookie>()
+
+    fun invalidateWebViewCookieCache() {
+        webViewCookieCache.clear()
+    }
+
     private fun matchesDomain(host: String, domain: String): Boolean {
         return host == domain || host.endsWith(".$domain")
+    }
+
+    internal fun defaultUserAgentForHost(host: String): String {
+        val clean = host.trim().lowercase().trimEnd('.')
+        return when {
+            matchesDomain(clean, "e621.net") ||
+                matchesDomain(clean, "donmai.us") ||
+                matchesDomain(clean, "danbooru.me") -> E621_USER_AGENT
+            matchesDomain(clean, "reddit.com") -> REDDIT_USER_AGENT
+            else -> USER_AGENT
+        }
+    }
+
+    /**
+     * Only query Chromium's CookieManager for Cloudflare-verified doujin hosts that actually
+     * rely on WebView cf_clearance/session cookies, avoiding Binder/SQLite overhead on every
+     * booru API call, Coil thumbnail, and video stream chunk.
+     */
+    internal fun needsWebViewCookies(host: String): Boolean {
+        val clean = host.trim().lowercase().trimEnd('.')
+        return matchesDomain(clean, "nhentai.net") ||
+            matchesDomain(clean, "hentaifox.com") ||
+            matchesDomain(clean, "imhentai.xxx") ||
+            matchesDomain(clean, "e-hentai.org") ||
+            matchesDomain(clean, "exhentai.org") ||
+            matchesDomain(clean, "ehgt.org") ||
+            matchesDomain(clean, "hath.network")
     }
 
     internal fun refererForHost(host: String): String? {
@@ -63,14 +99,31 @@ object NetworkConfig {
             matchesDomain(clean, "hentaifox.com") -> "https://hentaifox.com/"
             matchesDomain(clean, "imhentai.xxx") -> "https://imhentai.xxx/"
             matchesDomain(clean, "gold-usergeneratedcontent.net") || matchesDomain(clean, "hitomi.la") -> "https://hitomi.la/"
-            matchesDomain(clean, "kemono.cr") || matchesDomain(clean, "kemono.su") -> "https://kemono.cr/"
-            matchesDomain(clean, "coomer.st") || matchesDomain(clean, "coomer.su") -> "https://coomer.st/"
+            matchesDomain(clean, "kemono.su") -> "https://kemono.su/"
+            matchesDomain(clean, "kemono.cr") -> "https://kemono.cr/"
+            matchesDomain(clean, "coomer.su") -> "https://coomer.su/"
+            matchesDomain(clean, "coomer.st") -> "https://coomer.st/"
             matchesDomain(clean, "e-hentai.org") || matchesDomain(clean, "hath.network") || matchesDomain(clean, "ehgt.org") -> "https://e-hentai.org/"
             else -> null
         }
     }
 
-    fun createOkHttpClient(): OkHttpClient {
+    private fun getCachedWebViewCookie(host: String, url: String): String? {
+        val now = System.currentTimeMillis()
+        val cached = webViewCookieCache[host]
+        if (cached != null && now - cached.fetchedAtMs < COOKIE_CACHE_TTL_MS) {
+            return cached.value
+        }
+        val fresh = runCatching {
+            CookieManager.getInstance().getCookie(url)
+        }.getOrNull()
+        webViewCookieCache[host] = CachedCookie(value = fresh, fetchedAtMs = now)
+        return fresh
+    }
+
+    fun createOkHttpClient(
+        cookieProvider: ((String) -> String?)? = null
+    ): OkHttpClient {
         return OkHttpClient.Builder()
             .dns(DohDns)
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -80,30 +133,33 @@ object NetworkConfig {
             .addInterceptor { chain ->
                 val original = chain.request()
                 val host = original.url.host.lowercase()
-                val ua = when {
-                    original.header("User-Agent") != null -> original.header("User-Agent")!!
-                    host.contains("e621.net") || host.contains("donmai.us") || host.contains("danbooru") -> E621_USER_AGENT
-                    host.contains("reddit.com") -> REDDIT_USER_AGENT
-                    else -> USER_AGENT
-                }
                 val builder = original.newBuilder()
-                    .header("User-Agent", ua)
-                    .header("Accept", "application/json, text/html, text/plain, */*")
 
-                refererForHost(host)?.let { ref ->
-                    builder.header("Referer", ref)
+                if (original.header("User-Agent") == null) {
+                    builder.header("User-Agent", defaultUserAgentForHost(host))
                 }
-
-                if (host.contains("redgifs.com")) {
+                if (original.header("Accept") == null) {
+                    builder.header("Accept", "application/json, text/html, text/plain, */*")
+                }
+                if (original.header("Referer") == null) {
+                    refererForHost(host)?.let { ref ->
+                        builder.header("Referer", ref)
+                    }
+                }
+                if (original.header("Origin") == null && matchesDomain(host, "redgifs.com")) {
                     builder.header("Origin", "https://www.redgifs.com")
                 }
 
-                // Share WebView cookies automatically (useful after user completes Cloudflare verification)
-                val cookies = runCatching {
-                    CookieManager.getInstance().getCookie(original.url.toString())
-                }.getOrNull()
-                if (!cookies.isNullOrBlank() && original.header("Cookie").isNullOrBlank()) {
-                    builder.header("Cookie", cookies)
+                // Share WebView cookies only for Cloudflare-verified hosts, with short-TTL host caching.
+                if (original.header("Cookie").isNullOrBlank() && needsWebViewCookies(host)) {
+                    val cookies = if (cookieProvider != null) {
+                        cookieProvider(original.url.toString())
+                    } else {
+                        getCachedWebViewCookie(host, original.url.toString())
+                    }
+                    if (!cookies.isNullOrBlank()) {
+                        builder.header("Cookie", cookies)
+                    }
                 }
 
                 chain.proceed(builder.build())

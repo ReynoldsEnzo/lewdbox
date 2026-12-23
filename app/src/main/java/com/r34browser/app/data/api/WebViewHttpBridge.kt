@@ -95,11 +95,12 @@ class WebViewHttpBridge(private val appContext: Context) {
                 ): Boolean {
                     val scheme = request?.url?.scheme.orEmpty().lowercase()
                     val host = request?.url?.host.orEmpty().lowercase()
-                    return scheme != "https" || !WebViewHostPolicy.isHostAllowed(host)
+                    return scheme != "https" || !WebViewHostPolicy.isBridgeHostAllowed(host)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     runCatching { CookieManager.getInstance().flush() }
+                    NetworkConfig.invalidateWebViewCookieCache()
                     pageLoadDeferred?.complete(true)
                 }
 
@@ -133,6 +134,12 @@ class WebViewHttpBridge(private val appContext: Context) {
         idleCleanupJob?.cancel()
         idleCleanupJob = null
         loadedOrigin = null
+        pageLoadDeferred?.complete(false)
+        pageLoadDeferred = null
+        val staleTokens = pendingFetches.keys.toList()
+        staleTokens.forEach { token ->
+            pendingFetches.remove(token)?.complete(WebViewFetchResult(0, "WebView reset"))
+        }
         val oldWebView = webView
         webView = null
         if (oldWebView != null) {
@@ -153,65 +160,83 @@ class WebViewHttpBridge(private val appContext: Context) {
         val uri = Uri.parse(url)
         val scheme = uri.scheme.orEmpty().lowercase()
         val host = uri.host.orEmpty().lowercase()
-        if (scheme != "https" || !WebViewHostPolicy.isHostAllowed(host)) {
+        val port = uri.port
+        if (scheme != "https" ||
+            !uri.userInfo.isNullOrEmpty() ||
+            (port != -1 && port != 443) ||
+            !WebViewHostPolicy.isBridgeHostAllowed(host)
+        ) {
+            if (webView != null) scheduleIdleDestroy()
             throw SecurityException("Blocked WebView bridge request to disallowed host: $host")
         }
         val origin = "$scheme://$host"
 
-        // Ensure the hidden WebView is parked on the same origin so fetch() is same-origin (no CORS)
-        val originReady = withContext(Dispatchers.Main) {
-            val wv = getOrCreateWebViewOnMain()
-            if (loadedOrigin != origin) {
-                val loadWait = CompletableDeferred<Boolean>()
-                pageLoadDeferred = loadWait
-                wv.loadUrl("$origin/")
-                val ok = withTimeoutOrNull(12_000L) { loadWait.await() } ?: false
-                pageLoadDeferred = null
-                if (ok) {
-                    loadedOrigin = origin
+        try {
+            // Ensure the hidden WebView is parked on the same origin so fetch() is same-origin (no CORS)
+            val originReady = withContext(Dispatchers.Main) {
+                val wv = getOrCreateWebViewOnMain()
+                if (loadedOrigin != origin) {
+                    val loadWait = CompletableDeferred<Boolean>()
+                    pageLoadDeferred = loadWait
+                    try {
+                        wv.loadUrl("$origin/")
+                        val ok = withTimeoutOrNull(12_000L) { loadWait.await() } ?: false
+                        if (ok) {
+                            loadedOrigin = origin
+                        }
+                        ok
+                    } finally {
+                        if (pageLoadDeferred === loadWait) {
+                            pageLoadDeferred = null
+                        }
+                    }
+                } else {
+                    true
                 }
-                ok
-            } else {
-                true
+            }
+
+            if (!originReady) {
+                throw IOException("WebView could not reach $origin (System DNS / VPN may be blocking this domain)")
+            }
+
+            val reqToken = generateRequestNonce()
+            val deferred = CompletableDeferred<WebViewFetchResult>()
+            pendingFetches[reqToken] = deferred
+
+            try {
+                val quotedUrl = JSONObject.quote(url)
+                val quotedToken = JSONObject.quote(reqToken)
+                val js = """
+                    (function() {
+                        fetch($quotedUrl, {
+                            method: 'GET',
+                            credentials: 'include',
+                            headers: { 'Accept': 'application/json, text/html, */*' }
+                        })
+                        .then(function(resp) {
+                            return resp.text().then(function(txt) {
+                                LewdBoxBridge.onFetchResult($quotedToken, resp.status, txt);
+                            });
+                        })
+                        .catch(function(err) {
+                            LewdBoxBridge.onFetchError($quotedToken, String(err));
+                        });
+                    })();
+                """.trimIndent()
+
+                withContext(Dispatchers.Main) {
+                    getOrCreateWebViewOnMain().evaluateJavascript(js, null)
+                }
+
+                val result = withTimeoutOrNull(15_000L) { deferred.await() }
+                result ?: throw IOException("WebView fetch timed out for $origin")
+            } finally {
+                pendingFetches.remove(reqToken)
+            }
+        } finally {
+            if (webView != null) {
+                scheduleIdleDestroy()
             }
         }
-
-        if (!originReady) {
-            scheduleIdleDestroy()
-            throw IOException("WebView could not reach $origin (System DNS / VPN may be blocking this domain)")
-        }
-
-        val reqToken = generateRequestNonce()
-        val deferred = CompletableDeferred<WebViewFetchResult>()
-        pendingFetches[reqToken] = deferred
-
-        val quotedUrl = JSONObject.quote(url)
-        val quotedToken = JSONObject.quote(reqToken)
-        val js = """
-            (function() {
-                fetch($quotedUrl, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Accept': 'application/json, text/html, */*' }
-                })
-                .then(function(resp) {
-                    return resp.text().then(function(txt) {
-                        LewdBoxBridge.onFetchResult($quotedToken, resp.status, txt);
-                    });
-                })
-                .catch(function(err) {
-                    LewdBoxBridge.onFetchError($quotedToken, String(err));
-                });
-            })();
-        """.trimIndent()
-
-        withContext(Dispatchers.Main) {
-            getOrCreateWebViewOnMain().evaluateJavascript(js, null)
-        }
-
-        val result = withTimeoutOrNull(15_000L) { deferred.await() }
-        pendingFetches.remove(reqToken)
-        scheduleIdleDestroy()
-        result ?: throw IOException("WebView fetch timed out for $origin")
     }
 }

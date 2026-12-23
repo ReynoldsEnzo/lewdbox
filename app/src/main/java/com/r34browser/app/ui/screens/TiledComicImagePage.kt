@@ -54,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.unit.sp
+import com.r34browser.app.data.download.MediaDownloader
 import com.r34browser.app.data.model.Post
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -140,11 +140,12 @@ private suspend fun ensureComicFile(
     post: Post,
     onProgress: (Float) -> Unit
 ): File = withContext(Dispatchers.IO) {
+    val safePostKey = post.postKey.replace(Regex("[^A-Za-z0-9._\\-]"), "_")
     if (post.isLocalFile) {
         if (post.fileUrl.startsWith("content://")) {
             val dir = File(cacheDir, "comic_hd_cache")
             if (!dir.exists()) dir.mkdirs()
-            val target = File(dir, "local_${post.id}.img")
+            val target = File(dir, "local_$safePostKey.img")
             if (!target.exists() || target.length() == 0L) {
                 context.contentResolver.openInputStream(Uri.parse(post.fileUrl))?.use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
@@ -153,7 +154,12 @@ private suspend fun ensureComicFile(
             onProgress(1f)
             return@withContext target
         }
-        val local = File(post.source.removePrefix("file://"))
+        val localPath = if (post.source.startsWith("file://")) {
+            Uri.parse(post.source).path.orEmpty()
+        } else {
+            post.source
+        }
+        val local = File(localPath)
         if (!local.exists()) throw IOException("Local file not found")
         return@withContext local
     }
@@ -161,9 +167,8 @@ private suspend fun ensureComicFile(
     val dir = File(cacheDir, "comic_hd_cache")
     if (!dir.exists()) dir.mkdirs()
 
-    val ext = post.fileUrl.substringBefore('?').substringAfterLast('.', "jpg").lowercase().take(5)
-    val cacheKey = "${post.booruSource.name.lowercase()}_${post.id}"
-    val target = File(dir, "comic_$cacheKey.$ext")
+    val ext = MediaDownloader.resolveFileExtension(post.fileUrl, fallbackMediaType = post.mediaType)
+    val target = File(dir, "comic_$safePostKey.$ext")
     if (target.exists() && target.length() > 1024L) {
         target.setLastModified(System.currentTimeMillis())
         onProgress(1f)
@@ -176,7 +181,7 @@ private suspend fun ensureComicFile(
         ?.drop(15)
         ?.forEach { it.delete() }
 
-    val tmp = File(dir, "comic_$cacheKey.tmp")
+    val tmp = File(dir, "comic_$safePostKey.tmp")
     val req = Request.Builder().url(post.fileUrl).get().build()
     okHttpClient.newCall(req).execute().use { res ->
         if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
@@ -270,17 +275,17 @@ fun TiledComicImagePage(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var downloadProgress by remember(post.id) { mutableFloatStateOf(0f) }
-    var loadError by remember(post.id) { mutableStateOf<String?>(null) }
-    var retryCounter by remember(post.id) { mutableIntStateOf(0) }
-    var session by remember(post.id) { mutableStateOf<DecodedComicSession?>(null) }
-    var isAutoScrolling by remember(post.id) { mutableStateOf(false) }
-    var autoScrollSpeedIdx by remember(post.id) { mutableIntStateOf(1) }
+    var downloadProgress by remember(post.postKey) { mutableFloatStateOf(0f) }
+    var loadError by remember(post.postKey) { mutableStateOf<String?>(null) }
+    var retryCounter by remember(post.postKey) { mutableIntStateOf(0) }
+    var session by remember(post.postKey) { mutableStateOf<DecodedComicSession?>(null) }
+    var isAutoScrolling by remember(post.postKey) { mutableStateOf(false) }
+    var autoScrollSpeedIdx by remember(post.postKey) { mutableIntStateOf(1) }
     val autoScrollSpeeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f) }
 
-    val scaleAnim = remember(post.id) { Animatable(1f) }
-    val offsetXAnim = remember(post.id) { Animatable(0f) }
-    val offsetYAnim = remember(post.id) { Animatable(0f) }
+    val scaleAnim = remember(post.postKey) { Animatable(1f) }
+    val offsetXAnim = remember(post.postKey) { Animatable(0f) }
+    val offsetYAnim = remember(post.postKey) { Animatable(0f) }
 
     LaunchedEffect(scaleAnim.value) {
         onZoomChanged(scaleAnim.value > 1.05f)
@@ -311,7 +316,7 @@ fun TiledComicImagePage(
         }
     }
 
-    LaunchedEffect(post.id, retryCounter) {
+    LaunchedEffect(post.postKey, retryCounter) {
         loadError = null
         downloadProgress = 0f
         session?.close()
@@ -337,7 +342,7 @@ fun TiledComicImagePage(
         }
     }
 
-    DisposableEffect(post.id) {
+    DisposableEffect(post.postKey) {
         onDispose {
             session?.close()
             session = null
@@ -410,7 +415,7 @@ fun TiledComicImagePage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(post.id) {
+                        .pointerInput(post.postKey) {
                             detectTapGestures(
                                 onTap = { onTap() },
                                 onDoubleTap = { tapOffset ->
@@ -435,7 +440,7 @@ fun TiledComicImagePage(
                                 }
                             )
                         }
-                        .pointerInput(post.id) {
+                        .pointerInput(post.postKey) {
                             val touchSlop = viewConfiguration.touchSlop
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
@@ -595,8 +600,9 @@ private fun ComicTileView(
     session: DecodedComicSession,
     tile: ComicTileSpec
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = session, key2 = tile.index) {
-        value = withContext(Dispatchers.IO) {
+    var bitmap by remember(session, tile.index) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(session, tile.index) {
+        bitmap = withContext(Dispatchers.IO) {
             session.decodeTile(tile)
         }
     }

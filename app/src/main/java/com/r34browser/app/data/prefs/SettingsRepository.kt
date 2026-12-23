@@ -22,13 +22,16 @@ import com.r34browser.app.data.model.ReadingMode
 import com.r34browser.app.data.model.SearchPreset
 import com.r34browser.app.data.model.SortMode
 import com.r34browser.app.data.security.PinHasher
+import com.r34browser.app.data.security.PinLockoutPolicy
 import com.r34browser.app.data.security.SecretCipher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "r34_settings")
 
@@ -42,21 +45,12 @@ data class AppSettings(
     val gelbooruApiKey: String = "",
     val activeBooru: BooruSource = BooruSource.RULE34,
     val activeSubreddit: String = "hentai",
-    val savedSubreddits: List<String> = listOf(
-        "hentai",
-        "rule34",
-        "HENTAI_GIF",
-        "hentaigifs",
-        "nsfw",
-        "nsfw_gif",
-        "gonewild",
-        "ecchi"
-    ),
+    val savedSubreddits: List<String> = DEFAULT_SAVED_SUBREDDITS,
     val activeDoujinSource: DoujinSource = DoujinSource.HITOMI,
     val doujinLanguage: DoujinLanguage = DoujinLanguage.ALL,
     val doujinSort: DoujinSort = DoujinSort.POPULAR,
     val readingMode: ReadingMode = ReadingMode.WEBTOON,
-    val blacklist: List<String> = listOf("ai_generated", "scat", "gore"),
+    val blacklist: List<String> = DEFAULT_BLACKLIST,
     val gridColumns: Int = 2,
     val layoutMode: LayoutMode = LayoutMode.GRID,
     val dataSaver: Boolean = true,
@@ -90,16 +84,95 @@ data class AppSettings(
         get() = biometricLock || customPin.isNotBlank()
 
     companion object {
+        val DEFAULT_BLACKLIST = listOf("ai_generated", "scat", "gore")
+        val DEFAULT_SAVED_SUBREDDITS = listOf(
+            "hentai",
+            "rule34",
+            "HENTAI_GIF",
+            "hentaigifs",
+            "nsfw",
+            "nsfw_gif",
+            "gonewild",
+            "ecchi"
+        )
+        val DECOY_UNSUPPORTED_SOURCES = setOf(
+            BooruSource.REDGIFS,
+            BooruSource.REDDIT,
+            BooruSource.KEMONO,
+            BooruSource.COOMER
+        )
         val DEFAULT_SEARCH_PRESETS = listOf(
             SearchPreset("p_3d_sound", "3D + Sound", "3d sound", MediaFilter.VIDEOS.name, SortMode.TOP_SCORE.name),
             SearchPreset("p_top_vid", "Top Videos", "video", MediaFilter.VIDEOS.name, SortMode.TOP_SCORE.name),
             SearchPreset("p_comics", "HD Comics", "comic english", MediaFilter.IMAGES.name, SortMode.TOP_SCORE.name),
             SearchPreset("p_animated", "GIF Loops", "animated", MediaFilter.ANIMATED.name, SortMode.TOP_SCORE.name)
         )
+
+        /**
+         * Builds a sanitized, ephemeral [AppSettings] snapshot for Decoy Safe Mode.
+         * Inherits only benign display/playback preferences and strips all secrets, PINs,
+         * blacklists, custom presets, saved subreddits, and Web Mode access.
+         */
+        fun decoyFrom(persisted: AppSettings): AppSettings {
+            val safeBooru = when {
+                persisted.activeBooru in DECOY_UNSUPPORTED_SOURCES ->
+                    if (persisted.hasApiCredentials) BooruSource.RULE34 else BooruSource.DANBOORU
+                persisted.activeBooru == BooruSource.RULE34 && !persisted.hasApiCredentials ->
+                    BooruSource.DANBOORU
+                persisted.activeBooru == BooruSource.GELBOORU &&
+                    (persisted.gelbooruUserId.isBlank() || persisted.gelbooruApiKey.isBlank()) ->
+                    BooruSource.DANBOORU
+                else -> persisted.activeBooru
+            }
+            return AppSettings(
+                userId = "",
+                apiKey = "",
+                gelbooruUserId = "",
+                gelbooruApiKey = "",
+                activeBooru = safeBooru,
+                activeSubreddit = "hentai",
+                savedSubreddits = DEFAULT_SAVED_SUBREDDITS,
+                activeDoujinSource = DoujinSource.HITOMI,
+                doujinLanguage = DoujinLanguage.ALL,
+                doujinSort = DoujinSort.POPULAR,
+                readingMode = persisted.readingMode,
+                blacklist = DEFAULT_BLACKLIST,
+                gridColumns = persisted.gridColumns,
+                layoutMode = persisted.layoutMode,
+                dataSaver = persisted.dataSaver,
+                autoPlayVideos = persisted.autoPlayVideos,
+                muteVideosByDefault = persisted.muteVideosByDefault,
+                recordHistory = false,
+                biometricLock = false,
+                privacyScreen = persisted.privacyScreen,
+                hideFromGallery = false,
+                discreetIcon = false,
+                showWebMode = false,
+                volumeButtonNav = persisted.volumeButtonNav,
+                panicShakeEnabled = persisted.panicShakeEnabled,
+                customPin = "",
+                decoyPin = "",
+                failedPinAttempts = 0,
+                pinLockoutUntilMs = 0L,
+                pinLockoutElapsedMs = 0L,
+                accentTheme = persisted.accentTheme,
+                pureAmoledBlack = persisted.pureAmoledBlack,
+                defaultMinScore = 0,
+                gridVideoPreview = persisted.gridVideoPreview,
+                gridVideoPreviewWifiOnly = persisted.gridVideoPreviewWifiOnly,
+                useDohDns = persisted.useDohDns,
+                searchPresets = DEFAULT_SEARCH_PRESETS
+            )
+        }
     }
 }
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(
+    private val context: Context,
+    private val dataStoreOverride: DataStore<Preferences>? = null
+) {
+    private val store: DataStore<Preferences>
+        get() = dataStoreOverride ?: context.dataStore
     private object Keys {
         val USER_ID = stringPreferencesKey("user_id")
         val API_KEY = stringPreferencesKey("api_key")
@@ -142,12 +215,31 @@ class SettingsRepository(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    // Cache decrypted API keys keyed by raw stored ciphertext so unrelated DataStore edits
+    // never trigger repeated Android Keystore Binder IPC inside settingsFlow.map.
+    private val decryptedSecretCache = ConcurrentHashMap<String, String>()
+
+    private fun decryptSecretCached(stored: String): String {
+        val clean = stored.trim()
+        if (clean.isEmpty()) return ""
+        if (!SecretCipher.isEncrypted(clean)) return clean
+        decryptedSecretCache[clean]?.let { return it }
+        val decrypted = SecretCipher.decrypt(clean)
+        if (decrypted.isNotEmpty()) {
+            if (decryptedSecretCache.size >= 8) {
+                decryptedSecretCache.clear()
+            }
+            decryptedSecretCache[clean] = decrypted
+        }
+        return decrypted
+    }
+
+    val settingsFlow: Flow<AppSettings> = store.data.map { prefs ->
         val rawBlacklist = prefs[Keys.BLACKLIST]
         val blacklist = if (rawBlacklist == null) {
-            listOf("ai_generated", "scat", "gore")
+            AppSettings.DEFAULT_BLACKLIST
         } else {
-            rawBlacklist.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotBlank() }
+            rawBlacklist.split(SPLIT_REGEX).map { it.trim() }.filter { it.isNotBlank() }
         }
         val layoutMode = runCatching { LayoutMode.valueOf(prefs[Keys.LAYOUT_MODE] ?: LayoutMode.GRID.name) }
             .getOrDefault(LayoutMode.GRID)
@@ -157,9 +249,9 @@ class SettingsRepository(private val context: Context) {
         val activeSubreddit = prefs[Keys.ACTIVE_SUBREDDIT]?.takeIf { it.isNotBlank() } ?: "hentai"
         val rawSubs = prefs[Keys.SAVED_SUBREDDITS]
         val savedSubreddits = if (rawSubs == null) {
-            listOf("hentai", "rule34", "HENTAI_GIF", "hentaigifs", "nsfw", "nsfw_gif", "gonewild", "ecchi")
+            AppSettings.DEFAULT_SAVED_SUBREDDITS
         } else {
-            rawSubs.split(Regex("[\\s,]+")).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
+            rawSubs.split(SPLIT_REGEX).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
         }
         val activeDoujinSource = DoujinSource.fromName(prefs[Keys.ACTIVE_DOUJIN_SOURCE])
         val doujinLanguage = runCatching {
@@ -181,9 +273,9 @@ class SettingsRepository(private val context: Context) {
 
         AppSettings(
             userId = prefs[Keys.USER_ID] ?: DEFAULT_USER_ID,
-            apiKey = prefs[Keys.API_KEY]?.let { SecretCipher.decrypt(it) } ?: DEFAULT_API_KEY,
+            apiKey = prefs[Keys.API_KEY]?.let { decryptSecretCached(it) } ?: DEFAULT_API_KEY,
             gelbooruUserId = prefs[Keys.GELBOORU_USER_ID].orEmpty(),
-            gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY]?.let { SecretCipher.decrypt(it) }.orEmpty(),
+            gelbooruApiKey = prefs[Keys.GELBOORU_API_KEY]?.let { decryptSecretCached(it) }.orEmpty(),
             activeBooru = activeBooru,
             activeSubreddit = activeSubreddit,
             savedSubreddits = savedSubreddits,
@@ -221,38 +313,46 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setApiCredentials(userId: String, apiKey: String) {
-        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(apiKey) }
-        context.dataStore.edit {
+        val cleanKey = apiKey.trim()
+        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(cleanKey) }
+        if (encryptedKey.isNotEmpty()) {
+            decryptedSecretCache[encryptedKey] = cleanKey
+        }
+        store.edit {
             it[Keys.USER_ID] = userId.trim()
             it[Keys.API_KEY] = encryptedKey
         }
     }
 
     suspend fun setGelbooruCredentials(userId: String, apiKey: String) {
-        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(apiKey) }
-        context.dataStore.edit {
+        val cleanKey = apiKey.trim()
+        val encryptedKey = withContext(Dispatchers.Default) { SecretCipher.encrypt(cleanKey) }
+        if (encryptedKey.isNotEmpty()) {
+            decryptedSecretCache[encryptedKey] = cleanKey
+        }
+        store.edit {
             it[Keys.GELBOORU_USER_ID] = userId.trim()
             it[Keys.GELBOORU_API_KEY] = encryptedKey
         }
     }
 
     suspend fun setActiveBooru(source: BooruSource) {
-        context.dataStore.edit { it[Keys.ACTIVE_BOORU] = source.name }
+        store.edit { it[Keys.ACTIVE_BOORU] = source.name }
     }
 
     suspend fun setActiveSubreddit(subreddit: String) {
         val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
         if (clean.isBlank()) return
-        context.dataStore.edit { it[Keys.ACTIVE_SUBREDDIT] = clean }
+        store.edit { it[Keys.ACTIVE_SUBREDDIT] = clean }
     }
 
     suspend fun addSavedSubreddit(subreddit: String) {
         val clean = subreddit.trim().removePrefix("r/").removePrefix("/r/").trim('/')
         if (clean.isBlank()) return
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             val current = (prefs[Keys.SAVED_SUBREDDITS]
-                ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
-                .split(Regex("[\\s,]+"))
+                ?: AppSettings.DEFAULT_SAVED_SUBREDDITS.joinToString(" "))
+                .split(SPLIT_REGEX)
                 .filter { it.isNotBlank() }
                 .toMutableList()
             if (current.none { it.equals(clean, ignoreCase = true) }) {
@@ -264,33 +364,33 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun removeSavedSubreddit(subreddit: String) {
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             val current = (prefs[Keys.SAVED_SUBREDDITS]
-                ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
-                .split(Regex("[\\s,]+"))
+                ?: AppSettings.DEFAULT_SAVED_SUBREDDITS.joinToString(" "))
+                .split(SPLIT_REGEX)
                 .filter { it.isNotBlank() && !it.equals(subreddit, ignoreCase = true) }
             prefs[Keys.SAVED_SUBREDDITS] = current.joinToString(" ")
         }
     }
 
     suspend fun setActiveDoujinSource(source: DoujinSource) {
-        context.dataStore.edit { it[Keys.ACTIVE_DOUJIN_SOURCE] = source.name }
+        store.edit { it[Keys.ACTIVE_DOUJIN_SOURCE] = source.name }
     }
 
     suspend fun setDoujinLanguage(language: DoujinLanguage) {
-        context.dataStore.edit { it[Keys.DOUJIN_LANGUAGE] = language.name }
+        store.edit { it[Keys.DOUJIN_LANGUAGE] = language.name }
     }
 
     suspend fun setDoujinSort(sort: DoujinSort) {
-        context.dataStore.edit { it[Keys.DOUJIN_SORT] = sort.name }
+        store.edit { it[Keys.DOUJIN_SORT] = sort.name }
     }
 
     suspend fun setReadingMode(mode: ReadingMode) {
-        context.dataStore.edit { it[Keys.READING_MODE] = mode.name }
+        store.edit { it[Keys.READING_MODE] = mode.name }
     }
 
     suspend fun setBlacklist(tags: List<String>) {
-        context.dataStore.edit {
+        store.edit {
             it[Keys.BLACKLIST] = tags.map { t -> t.trim().lowercase() }
                 .filter { t -> t.isNotBlank() }
                 .distinct()
@@ -301,9 +401,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun addBlacklistTag(tag: String) {
         val clean = tag.trim().lowercase().removePrefix("-")
         if (clean.isBlank()) return
-        context.dataStore.edit { prefs ->
-            val current = (prefs[Keys.BLACKLIST] ?: "ai_generated scat gore")
-                .split(Regex("[\\s,]+"))
+        store.edit { prefs ->
+            val current = (prefs[Keys.BLACKLIST] ?: AppSettings.DEFAULT_BLACKLIST.joinToString(" "))
+                .split(SPLIT_REGEX)
                 .filter { it.isNotBlank() }
                 .toMutableList()
             if (!current.contains(clean)) {
@@ -314,64 +414,64 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun removeBlacklistTag(tag: String) {
-        context.dataStore.edit { prefs ->
-            val current = (prefs[Keys.BLACKLIST] ?: "ai_generated scat gore")
-                .split(Regex("[\\s,]+"))
+        store.edit { prefs ->
+            val current = (prefs[Keys.BLACKLIST] ?: AppSettings.DEFAULT_BLACKLIST.joinToString(" "))
+                .split(SPLIT_REGEX)
                 .filter { it.isNotBlank() && !it.equals(tag, ignoreCase = true) }
             prefs[Keys.BLACKLIST] = current.joinToString(" ")
         }
     }
 
     suspend fun setGridColumns(columns: Int) {
-        context.dataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 4) }
+        store.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 4) }
     }
 
     suspend fun setLayoutMode(mode: LayoutMode) {
-        context.dataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
+        store.edit { it[Keys.LAYOUT_MODE] = mode.name }
     }
 
     suspend fun setDataSaver(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DATA_SAVER] = enabled }
+        store.edit { it[Keys.DATA_SAVER] = enabled }
     }
 
     suspend fun setAutoPlayVideos(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_PLAY_VIDEOS] = enabled }
+        store.edit { it[Keys.AUTO_PLAY_VIDEOS] = enabled }
     }
 
     suspend fun setMuteVideosByDefault(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.MUTE_VIDEOS] = enabled }
+        store.edit { it[Keys.MUTE_VIDEOS] = enabled }
     }
 
     suspend fun setRecordHistory(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.RECORD_HISTORY] = enabled }
+        store.edit { it[Keys.RECORD_HISTORY] = enabled }
     }
 
     suspend fun setBiometricLock(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.BIOMETRIC_LOCK] = enabled }
+        store.edit { it[Keys.BIOMETRIC_LOCK] = enabled }
     }
 
     suspend fun setPrivacyScreen(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.PRIVACY_SCREEN] = enabled }
+        store.edit { it[Keys.PRIVACY_SCREEN] = enabled }
     }
 
     suspend fun setHideFromGallery(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.HIDE_FROM_GALLERY] = enabled }
+        store.edit { it[Keys.HIDE_FROM_GALLERY] = enabled }
     }
 
     suspend fun setDiscreetIcon(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DISCREET_ICON] = enabled }
+        store.edit { it[Keys.DISCREET_ICON] = enabled }
     }
 
     suspend fun setShowWebMode(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_WEB_MODE] = enabled }
+        store.edit { it[Keys.SHOW_WEB_MODE] = enabled }
     }
 
     suspend fun setVolumeButtonNav(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.VOLUME_BUTTON_NAV] = enabled }
+        store.edit { it[Keys.VOLUME_BUTTON_NAV] = enabled }
     }
 
     suspend fun setPanicShakeEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.PANIC_SHAKE] = enabled }
+        store.edit { it[Keys.PANIC_SHAKE] = enabled }
     }
 
     suspend fun setVaultPins(
@@ -381,14 +481,28 @@ class SettingsRepository(private val context: Context) {
     ) {
         val cleanReal = realPin.trim()
         val cleanDecoy = decoyPin.trim()
+        require(cleanReal.isEmpty() || cleanDecoy.isEmpty() || cleanReal != cleanDecoy) {
+            "Primary PIN and Decoy PIN must be different."
+        }
         // Run PBKDF2 off the main/IO DataStore lock before editing preferences
+        if (cleanReal.isNotEmpty() && cleanDecoy.isEmpty() && keepExistingDecoyIfBlank) {
+            val existingDecoy = store.data.first()[Keys.DECOY_PIN].orEmpty()
+            if (existingDecoy.isNotBlank()) {
+                val collidesWithDecoy = withContext(Dispatchers.Default) {
+                    PinHasher.verifyPin(cleanReal, existingDecoy)
+                }
+                if (collidesWithDecoy) {
+                    throw IllegalArgumentException("New Primary PIN cannot match your existing Decoy PIN.")
+                }
+            }
+        }
         val hashedReal = withContext(Dispatchers.Default) {
             if (cleanReal.isEmpty()) "" else PinHasher.hashPin(cleanReal)
         }
         val hashedDecoy = withContext(Dispatchers.Default) {
             if (cleanDecoy.isEmpty()) "" else PinHasher.hashPin(cleanDecoy)
         }
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             prefs[Keys.CUSTOM_PIN] = hashedReal
             if (cleanReal.isEmpty()) {
                 prefs[Keys.DECOY_PIN] = ""
@@ -399,31 +513,31 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAccentTheme(theme: AccentTheme) {
-        context.dataStore.edit { it[Keys.ACCENT_THEME] = theme.name }
+        store.edit { it[Keys.ACCENT_THEME] = theme.name }
     }
 
     suspend fun setPureAmoledBlack(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.PURE_AMOLED] = enabled }
+        store.edit { it[Keys.PURE_AMOLED] = enabled }
     }
 
     suspend fun setDefaultMinScore(score: Int) {
-        context.dataStore.edit { it[Keys.DEFAULT_MIN_SCORE] = score.coerceAtLeast(0) }
+        store.edit { it[Keys.DEFAULT_MIN_SCORE] = score.coerceAtLeast(0) }
     }
 
     suspend fun setGridVideoPreview(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.GRID_VIDEO_PREVIEW] = enabled }
+        store.edit { it[Keys.GRID_VIDEO_PREVIEW] = enabled }
     }
 
     suspend fun setGridVideoPreviewWifiOnly(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] = enabled }
+        store.edit { it[Keys.GRID_VIDEO_PREVIEW_WIFI_ONLY] = enabled }
     }
 
     suspend fun setUseDohDns(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.USE_DOH_DNS] = enabled }
+        store.edit { it[Keys.USE_DOH_DNS] = enabled }
     }
 
     suspend fun addSearchPreset(preset: SearchPreset) {
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             val current = prefs[Keys.SEARCH_PRESETS]?.let { raw ->
                 runCatching { json.decodeFromString<List<SearchPreset>>(raw) }.getOrNull()
             } ?: AppSettings.DEFAULT_SEARCH_PRESETS
@@ -433,7 +547,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun removeSearchPreset(id: String) {
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             val current = prefs[Keys.SEARCH_PRESETS]?.let { raw ->
                 runCatching { json.decodeFromString<List<SearchPreset>>(raw) }.getOrNull()
             } ?: AppSettings.DEFAULT_SEARCH_PRESETS
@@ -442,8 +556,11 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordPinFailure(maxAttempts: Int = 5, lockoutDurationMs: Long = 30_000L) {
-        context.dataStore.edit { prefs ->
+    suspend fun recordPinFailure(
+        maxAttempts: Int = PinLockoutPolicy.MAX_ATTEMPTS,
+        lockoutDurationMs: Long = PinLockoutPolicy.LOCKOUT_DURATION_MS
+    ) {
+        store.edit { prefs ->
             val nextAttempts = (prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0) + 1
             if (nextAttempts >= maxAttempts) {
                 prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
@@ -456,7 +573,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun clearPinFailures() {
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
             prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
             prefs[Keys.PIN_LOCKOUT_ELAPSED_MS] = 0L
@@ -466,7 +583,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun upgradeLegacyPin(isDecoy: Boolean, plaintextPin: String) {
         val hashed = withContext(Dispatchers.Default) { PinHasher.hashPin(plaintextPin) }
         if (hashed.isBlank()) return
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             if (isDecoy) {
                 prefs[Keys.DECOY_PIN] = hashed
             } else {
@@ -483,15 +600,16 @@ class SettingsRepository(private val context: Context) {
         savedSubreddits: List<String>,
         searchPresets: List<SearchPreset>
     ) {
-        context.dataStore.edit { prefs ->
+        store.edit { prefs ->
             if (blacklist.isNotEmpty()) {
-                val existing = (prefs[Keys.BLACKLIST] ?: "ai_generated scat gore")
-                    .split(SPLIT_REGEX).map { it.trim() }.filter { it.isNotBlank() }
-                prefs[Keys.BLACKLIST] = (existing + blacklist).distinct().joinToString(" ")
+                val existing = (prefs[Keys.BLACKLIST] ?: AppSettings.DEFAULT_BLACKLIST.joinToString(" "))
+                    .split(SPLIT_REGEX).map { it.trim().lowercase() }.filter { it.isNotBlank() }
+                val cleanIncoming = blacklist.map { it.trim().lowercase().removePrefix("-") }.filter { it.isNotBlank() }
+                prefs[Keys.BLACKLIST] = (existing + cleanIncoming).distinct().joinToString(" ")
             }
             if (savedSubreddits.isNotEmpty()) {
                 val existingSubs = (prefs[Keys.SAVED_SUBREDDITS]
-                    ?: "hentai rule34 HENTAI_GIF hentaigifs nsfw nsfw_gif gonewild ecchi")
+                    ?: AppSettings.DEFAULT_SAVED_SUBREDDITS.joinToString(" "))
                     .split(SPLIT_REGEX).map { it.trim().removePrefix("r/") }.filter { it.isNotBlank() }
                 val cleanIncoming = savedSubreddits.map { it.trim().removePrefix("r/").removePrefix("/r/").trim('/') }
                     .filter { it.isNotBlank() }

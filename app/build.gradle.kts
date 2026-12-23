@@ -31,8 +31,8 @@ android {
         applicationId = "com.r34browser.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.7.0"
+        versionCode = 24
+        versionName = "2.8.0"
 
         val defaultUserId = propOrEnv("r34.userId", "R34_DEFAULT_USER_ID")
         val defaultApiKey = propOrEnv("r34.apiKey", "R34_DEFAULT_API_KEY")
@@ -75,10 +75,9 @@ android {
                 "proguard-rules.pro"
             )
             val releaseSign = signingConfigs.findByName("release")
-            signingConfig = if (releaseSign?.storeFile?.exists() == true) {
-                releaseSign
-            } else {
-                signingConfigs.getByName("debug")
+            // Never silently fall back to the debug keystore for release builds.
+            if (releaseSign?.storeFile?.exists() == true) {
+                signingConfig = releaseSign
             }
         }
         debug {
@@ -102,8 +101,25 @@ android {
     }
 
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
+    sourceSets {
+        // Expose Room schema JSONs to debug Robolectric unit tests (never bundled into release APKs)
+        // and to androidTest instrumented migration tests.
+        getByName("debug") {
+            assets.srcDir("$projectDir/schemas")
+        }
+        getByName("androidTest") {
+            assets.srcDir("$projectDir/schemas")
+        }
     }
 
     packaging {
@@ -115,6 +131,32 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Fail release packaging loudly if no release keystore is configured, unless explicitly opted into
+// an unsigned dry-run build via -PallowUnsignedRelease=true (e.g. fork PR verification in CI).
+gradle.taskGraph.whenReady {
+    val wantsReleasePackage = allTasks.any { task ->
+        task.project == project && task.name in setOf(
+            "assembleRelease",
+            "bundleRelease",
+            "packageRelease",
+            "packageReleaseBundle"
+        )
+    }
+    if (wantsReleasePackage) {
+        val allowUnsigned = (findProperty("allowUnsignedRelease") as? String)
+            ?.equals("true", ignoreCase = true) == true
+        val hasReleaseKeystore = android.signingConfigs.findByName("release")?.storeFile?.exists() == true
+        if (!hasReleaseKeystore && !allowUnsigned) {
+            throw GradleException(
+                "Release signing is not configured. Refusing to build a debug-signed or unsigned release APK. " +
+                    "Configure signing.storeFile/signing.storePassword/signing.keyAlias in local.properties " +
+                    "(or RELEASE_STORE_FILE/RELEASE_STORE_PASSWORD/RELEASE_KEY_ALIAS env vars), " +
+                    "or pass -PallowUnsignedRelease=true for an explicit unsigned dry-run."
+            )
+        }
+    }
 }
 
 dependencies {
@@ -168,6 +210,12 @@ dependencies {
     // Biometric lock (Samsung fingerprint / face unlock)
     implementation("androidx.biometric:biometric:1.1.0")
 
-    // Unit testing
+    // Unit & Robolectric integration testing
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("androidx.room:room-testing:2.6.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
